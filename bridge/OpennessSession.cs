@@ -1,0 +1,512 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Siemens.Engineering;
+using Siemens.Engineering.Compiler;
+using Siemens.Engineering.HW;
+using Siemens.Engineering.HW.Features;
+using Siemens.Engineering.SW;
+using Siemens.Engineering.SW.Blocks;
+using Siemens.Engineering.SW.ExternalSources;
+
+namespace TiaAutomation.Bridge
+{
+    /// <summary>
+    /// Holds the TIA Portal Openness session and implements the bridge operations.
+    /// Only called after OpennessLoader has registered the AssemblyResolve handler.
+    /// </summary>
+    internal sealed class OpennessSession
+    {
+        private TiaPortal _tia;
+        private Project _project;
+        private List<PlcSoftware> _plcs;
+        private PlcSoftware _plc;
+
+        public Dictionary<string, object> Connect(string projectPath)
+        {
+            Disconnect();
+
+            if (string.IsNullOrWhiteSpace(projectPath) || !File.Exists(projectPath))
+            {
+                throw new BridgeException("file_not_found", "项目文件不存在: " + projectPath);
+            }
+
+            TiaPortal tia = null;
+            try
+            {
+                tia = new TiaPortal(TiaPortalMode.WithoutUserInterface);
+                var project = tia.Projects.Open(new FileInfo(projectPath));
+                var plcs = CollectPlcs(project);
+                if (plcs.Count == 0)
+                {
+                    try { project.Close(); } catch { }
+                    throw new BridgeException("no_plc", "项目中没有找到 PLC");
+                }
+
+                _tia = tia;
+                _project = project;
+                _plcs = plcs;
+                _plc = plcs[0];
+
+                return new Dictionary<string, object>
+                {
+                    { "projectPath", projectPath },
+                    { "plcs", plcs.Select(p => p.Name).ToList() },
+                    { "selectedPlc", _plc.Name }
+                };
+            }
+            catch (Exception ex)
+            {
+                if (tia != null)
+                {
+                    try { tia.Dispose(); } catch { }
+                }
+
+                if (ex is BridgeException)
+                {
+                    throw;
+                }
+
+                throw new BridgeException("connect_failed", "打开项目失败（可能正被 TIA Portal 占用）: " + ex.Message);
+            }
+        }
+
+        public void Disconnect()
+        {
+            if (_project != null)
+            {
+                try { _project.Close(); } catch { }
+            }
+
+            if (_tia != null)
+            {
+                try { _tia.Dispose(); } catch { }
+            }
+
+            _tia = null;
+            _project = null;
+            _plcs = null;
+            _plc = null;
+        }
+
+        public Dictionary<string, object> SelectPlc(string plcName)
+        {
+            if (_plcs == null)
+            {
+                throw new BridgeException("not_connected", "尚未连接项目");
+            }
+
+            var plc = _plcs.FirstOrDefault(p => p.Name == plcName);
+            if (plc == null)
+            {
+                throw new BridgeException("plc_not_found", "未找到 PLC: " + plcName);
+            }
+
+            _plc = plc;
+            return new Dictionary<string, object> { { "selectedPlc", _plc.Name } };
+        }
+
+        public Dictionary<string, object> ExportBlocks()
+        {
+            RequireConnected();
+
+            var blocks = new List<Dictionary<string, object>>();
+            var tempDir = CreateTempDir();
+            try
+            {
+                WalkBlocks(_plc.BlockGroup, new List<string>(), blocks, tempDir);
+            }
+            finally
+            {
+                TryDeleteDir(tempDir);
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "plc", _plc.Name },
+                { "blocks", blocks }
+            };
+        }
+
+        public Dictionary<string, object> ListBlocks()
+        {
+            RequireConnected();
+
+            var blocks = new List<Dictionary<string, object>>();
+            WalkBlockMetadata(_plc.BlockGroup, new List<string>(), blocks);
+            return new Dictionary<string, object>
+            {
+                { "plc", _plc.Name },
+                { "blocks", blocks }
+            };
+        }
+
+        private void WalkBlockMetadata(PlcBlockGroup group, List<string> groupPath, List<Dictionary<string, object>> output)
+        {
+            foreach (PlcBlock block in group.Blocks)
+            {
+                output.Add(new Dictionary<string, object>
+                {
+                    { "name", block.Name },
+                    { "groupPath", new List<string>(groupPath) },
+                    { "language", block.ProgrammingLanguage.ToString() },
+                    { "modifiedDate", block.ModifiedDate.ToString("o") }
+                });
+            }
+
+            foreach (PlcBlockUserGroup subGroup in group.Groups)
+            {
+                var path = new List<string>(groupPath) { subGroup.Name };
+                WalkBlockMetadata(subGroup, path, output);
+            }
+        }
+
+        public Dictionary<string, object> Push(List<Dictionary<string, object>> files, bool save)
+        {
+            RequireConnected();
+
+            var results = new List<Dictionary<string, object>>();
+            var tempDir = CreateTempDir();
+            var anySucceeded = false;
+            try
+            {
+                foreach (var file in files)
+                {
+                    var name = GetString(file, "name");
+                    var kind = GetString(file, "kind");
+                    var groupPath = GetGroupPath(file);
+                    var result = new Dictionary<string, object>
+                    {
+                        { "name", name },
+                        { "groupPath", groupPath },
+                        { "kind", kind }
+                    };
+
+                    try
+                    {
+                        var content = GetString(file, "content");
+                        var tempFile = Path.Combine(tempDir, Guid.NewGuid().ToString("N") + "." + kind);
+                        File.WriteAllText(tempFile, content, new UTF8Encoding(false));
+                        var targetGroup = EnsureGroup(groupPath);
+
+                        if (kind == "scl")
+                        {
+                            ImportScl(name, tempFile, targetGroup);
+                        }
+                        else if (kind == "xml")
+                        {
+                            targetGroup.Blocks.Import(new FileInfo(tempFile), ImportOptions.Override);
+                        }
+                        else
+                        {
+                            throw new BridgeException("unsupported_kind", "不支持的文件类型: " + kind);
+                        }
+
+                        result["ok"] = true;
+                        anySucceeded = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        result["ok"] = false;
+                        result["error"] = ex.Message;
+                    }
+
+                    results.Add(result);
+                }
+            }
+            finally
+            {
+                TryDeleteDir(tempDir);
+            }
+
+            string saveError = null;
+            if (save && anySucceeded)
+            {
+                try
+                {
+                    _project.Save();
+                }
+                catch (Exception ex)
+                {
+                    saveError = ex.Message;
+                }
+            }
+
+            var response = new Dictionary<string, object>
+            {
+                { "results", results },
+                { "saved", save && anySucceeded && saveError == null }
+            };
+            if (saveError != null)
+            {
+                response["saveError"] = saveError;
+            }
+
+            return response;
+        }
+
+        public Dictionary<string, object> Compile()
+        {
+            RequireConnected();
+
+            var compilable = _plc.GetService<ICompilable>();
+            if (compilable == null)
+            {
+                throw new BridgeException("compile_unavailable", "无法获取 PLC 的编译服务");
+            }
+
+            var result = compilable.Compile();
+            var messages = new List<Dictionary<string, object>>();
+            foreach (CompilerResultMessage message in result.Messages)
+            {
+                messages.Add(new Dictionary<string, object>
+                {
+                    { "description", message.Description },
+                    { "path", message.Path },
+                    { "state", message.State.ToString() },
+                    { "dateTime", message.DateTime.ToString("o") }
+                });
+            }
+
+            string saveError = null;
+            try
+            {
+                _project.Save();
+            }
+            catch (Exception ex)
+            {
+                saveError = ex.Message;
+            }
+
+            var response = new Dictionary<string, object>
+            {
+                { "plc", _plc.Name },
+                { "state", result.State.ToString() },
+                { "errorCount", result.ErrorCount },
+                { "warningCount", result.WarningCount },
+                { "messages", messages }
+            };
+            if (saveError != null)
+            {
+                response["saveError"] = saveError;
+            }
+
+            return response;
+        }
+
+        private void WalkBlocks(PlcBlockGroup group, List<string> groupPath, List<Dictionary<string, object>> output, string tempDir)
+        {
+            foreach (PlcBlock block in group.Blocks)
+            {
+                var entry = new Dictionary<string, object>
+                {
+                    { "name", block.Name },
+                    { "groupPath", new List<string>(groupPath) },
+                    { "language", block.ProgrammingLanguage.ToString() },
+                    { "modifiedDate", block.ModifiedDate.ToString("o") }
+                };
+
+                try
+                {
+                    string content;
+                    string kind;
+                    if (block.ProgrammingLanguage == ProgrammingLanguage.SCL)
+                    {
+                        try
+                        {
+                            content = GenerateSclSource(block, tempDir);
+                            kind = "scl";
+                        }
+                        catch
+                        {
+                            content = ExportBlockXml(block, tempDir);
+                            kind = "xml";
+                        }
+                    }
+                    else if (!block.IsConsistent)
+                    {
+                        entry["kind"] = "error";
+                        entry["error"] = "块不一致，请先编译 PLC 后再拉取";
+                        output.Add(entry);
+                        continue;
+                    }
+                    else
+                    {
+                        content = ExportBlockXml(block, tempDir);
+                        kind = "xml";
+                    }
+
+                    entry["kind"] = kind;
+                    entry["content"] = content;
+                }
+                catch (Exception ex)
+                {
+                    entry["kind"] = "error";
+                    entry["error"] = ex.Message;
+                }
+
+                output.Add(entry);
+            }
+
+            foreach (PlcBlockUserGroup subGroup in group.Groups)
+            {
+                var path = new List<string>(groupPath) { subGroup.Name };
+                WalkBlocks(subGroup, path, output, tempDir);
+            }
+        }
+
+        private string GenerateSclSource(PlcBlock block, string tempDir)
+        {
+            var file = new FileInfo(Path.Combine(tempDir, Guid.NewGuid().ToString("N") + ".scl"));
+            _plc.ExternalSourceGroup.GenerateSource(new IGenerateSource[] { block }, file, GenerateOptions.None);
+            return ReadText(file.FullName);
+        }
+
+        private static string ExportBlockXml(PlcBlock block, string tempDir)
+        {
+            var file = new FileInfo(Path.Combine(tempDir, Guid.NewGuid().ToString("N") + ".xml"));
+            block.Export(file, ExportOptions.WithDefaults);
+            return ReadText(file.FullName);
+        }
+
+        private PlcBlockGroup EnsureGroup(List<string> groupPath)
+        {
+            PlcBlockGroup current = _plc.BlockGroup;
+            foreach (var segment in groupPath)
+            {
+                var existing = current.Groups.Find(segment);
+                if (existing == null)
+                {
+                    existing = current.Groups.Create(segment);
+                }
+
+                current = existing;
+            }
+
+            return current;
+        }
+
+        private void ImportScl(string blockName, string filePath, PlcBlockGroup targetGroup)
+        {
+            var sourceName = "__tiaAuto_" + Guid.NewGuid().ToString("N");
+            var source = _plc.ExternalSourceGroup.ExternalSources.CreateFromFile(sourceName, filePath);
+            try
+            {
+                if (targetGroup is PlcBlockUserGroup userGroup)
+                {
+                    source.GenerateBlocksFromSource(userGroup, GenerateBlockOption.None);
+                }
+                else
+                {
+                    source.GenerateBlocksFromSource();
+                }
+            }
+            finally
+            {
+                try { source.Delete(); } catch { }
+            }
+        }
+
+        private void RequireConnected()
+        {
+            if (_project == null || _plc == null)
+            {
+                throw new BridgeException("not_connected", "尚未连接项目");
+            }
+        }
+
+        private static List<PlcSoftware> CollectPlcs(Project project)
+        {
+            var plcs = new List<PlcSoftware>();
+            foreach (Device device in project.Devices)
+            {
+                CollectPlcsFromItems(device.DeviceItems, plcs);
+            }
+
+            return plcs;
+        }
+
+        private static void CollectPlcsFromItems(DeviceItemComposition items, List<PlcSoftware> plcs)
+        {
+            foreach (DeviceItem item in items)
+            {
+                var container = item.GetService<SoftwareContainer>();
+                if (container != null && container.Software is PlcSoftware plc)
+                {
+                    plcs.Add(plc);
+                }
+
+                CollectPlcsFromItems(item.DeviceItems, plcs);
+            }
+        }
+
+        private static string CreateTempDir()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "tiaAutomationBridge_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static void TryDeleteDir(string dir)
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+
+        private static string ReadText(string path)
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            {
+                return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+            }
+
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            {
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            }
+
+            try
+            {
+                return new UTF8Encoding(false, true).GetString(bytes);
+            }
+            catch
+            {
+                return Encoding.Default.GetString(bytes);
+            }
+        }
+
+        private static string GetString(Dictionary<string, object> dict, string key)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null)
+            {
+                throw new BridgeException("invalid_params", "缺少参数: " + key);
+            }
+
+            return dict[key].ToString();
+        }
+
+        private static List<string> GetGroupPath(Dictionary<string, object> dict)
+        {
+            var result = new List<string>();
+            if (dict == null || !dict.ContainsKey("groupPath") || dict["groupPath"] == null || dict["groupPath"] is string)
+            {
+                return result;
+            }
+
+            if (dict["groupPath"] is System.Collections.IEnumerable raw)
+            {
+                foreach (var item in raw)
+                {
+                    if (item != null)
+                    {
+                        result.Add(item.ToString());
+                    }
+                }
+            }
+
+            return result;
+        }
+    }
+}

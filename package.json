@@ -1,0 +1,80 @@
+{
+  "name": "tia-automation",
+  "displayName": "tiaAutomation",
+  "description": "此为测试版插件待补充",
+  "version": "0.0.1",
+  "publisher": "WeixiQi",
+  "author": "Weixi Qi",
+  "license": "MIT",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tia-automation.hello",
+        "title": "TIA Automation: Hello"
+      },
+      {
+        "command": "tia-automation.statusBarClick",
+        "title": "TIA Automation: 状态栏操作"
+      },
+      {
+        "command": "tia-automation.connect",
+        "title": "TIA Automation: 连接项目"
+      },
+      {
+        "command": "tia-automation.disconnect",
+        "title": "TIA Automation: 断开连接"
+      },
+      {
+        "command": "tia-automation.selectPlc",
+        "title": "TIA Automation: 切换 PLC"
+      },
+      {
+        "command": "tia-automation.pull",
+        "title": "TIA Automation: 拉取（博途 → 工作区）"
+      },
+      {
+        "command": "tia-automation.push",
+        "title": "TIA Automation: 推送（工作区 → 博途）"
+      },
+      {
+        "command": "tia-automation.compile",
+        "title": "TIA Automation: 编译 PLC"
+      },
+      {
+        "command": "tia-automation.syncAndCompile",
+        "title": "TIA Automation: 同步并编译"
+      }
+    ],
+    "configuration": {
+      "title": "TIA Automation",
+      "properties": {
+        "tiaAutomation.tiaPortalLocation": {
+          "type": "string",
+          "default": "D:\\TIAV21\\Portal V21",
+          "description": "TIA Portal V21 安装路径（Openness PublicAPI 所在目录的上级）"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.js && node scripts/build-bridge.js",
+    "watch": "node esbuild.js --watch",
+    "vscode:prepublish": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

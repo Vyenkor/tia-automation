@@ -1,0 +1,10 @@
+.vscode/**
+src/**
+docs/**
+bridge/**
+scripts/**
+.tia-automation/**
+esbuild.js
+tsconfig.json
+.gitignore
+**/*.map
