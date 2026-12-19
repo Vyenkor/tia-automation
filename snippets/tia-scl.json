@@ -1,0 +1,1194 @@
+{
+  "If 语句": {
+    "prefix": "if",
+    "body": [
+      "if ${1:条件} then",
+      "\t${2:// 代码}",
+      "end_if;",
+      "$0"
+    ],
+    "description": "if 语句"
+  },
+  "If-Else 语句": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:条件} then",
+      "\t${2:// 代码}",
+      "else",
+      "\t${3:// 代码}",
+      "end_if;",
+      "$0"
+    ],
+    "description": "if-else 语句"
+  },
+  "If-Elsif 语句": {
+    "prefix": "iff",
+    "body": [
+      "if ${1:条件} then",
+      "\t${2:// 代码}",
+      "elsif ${3:条件} then",
+      "\t${4:// 代码}",
+      "end_if;",
+      "$0"
+    ],
+    "description": "if-elsif 语句"
+  },
+  "If-Elsif-Else 语句": {
+    "prefix": "iffe",
+    "body": [
+      "if ${1:条件} then",
+      "\t${2:// 代码}",
+      "elsif ${3:条件} then",
+      "\t${4:// 代码}",
+      "else",
+      "\t${5:// 代码}",
+      "end_if;",
+      "$0"
+    ],
+    "description": "if-elsif-else 语句"
+  },
+  "Case 语句": {
+    "prefix": "case",
+    "body": [
+      "case ${1:变量} of",
+      "\t${2:1}:",
+      "\t\t${3:// 分支 1};",
+      "\t${4:2..4}:",
+      "\t\t${5:// 分支 2 到 4};",
+      "\telse",
+      "\t\t${6:// 其他分支};",
+      "end_case;",
+      "$0"
+    ],
+    "description": "case 分支语句"
+  },
+  "For 循环": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} := ${2:起始值} to ${3:结束值} do",
+      "\t${4:// 代码}",
+      "end_for;",
+      "$0"
+    ],
+    "description": "for 循环"
+  },
+  "While 循环": {
+    "prefix": "while",
+    "body": [
+      "while ${1:条件} do",
+      "\t${2:// 代码}",
+      "end_while;",
+      "$0"
+    ],
+    "description": "while 循环"
+  },
+  "Repeat 循环": {
+    "prefix": "repeat",
+    "body": [
+      "repeat",
+      "\t${1:// 代码}",
+      "until ${2:条件}",
+      "end_repeat;",
+      "$0"
+    ],
+    "description": "repeat-until 循环"
+  },
+  "变量声明": {
+    "prefix": "nvar",
+    "body": [
+      "${1:变量名} : ${2:数据类型};",
+      "\t$0"
+    ],
+    "description": "变量声明"
+  },
+  "结构体声明": {
+    "prefix": "struct",
+    "body": [
+      "${1:结构体名} : Struct",
+      "\t${2:// 成员}",
+      "END_STRUCT;",
+      "$0"
+    ],
+    "description": "Struct 声明"
+  },
+  "数组声明": {
+    "prefix": "arr",
+    "body": [
+      "${1:数组名} : Array[${2:下限}..${3:上限}] of ${4:数据类型};",
+      "\t$0"
+    ],
+    "description": "Array 声明"
+  },
+  "AT 变量声明": {
+    "prefix": "varat",
+    "body": [
+      "${1:变量名} AT ${2:映射变量} : ${3:数据类型};",
+      "\t$0"
+    ],
+    "description": "带 AT 的变量声明"
+  },
+  "Region 区域": {
+    "prefix": "region",
+    "body": [
+      "REGION ${1:区域名}",
+      "\t${2:// 代码}",
+      "END_REGION",
+      "$0"
+    ],
+    "description": "REGION 区域"
+  },
+  "函数块模板": {
+    "prefix": "fb",
+    "body": [
+      "FUNCTION_BLOCK \"${1:名称}\"",
+      "TITLE = '${2:简短说明}'",
+      "{ S7_Optimized_Access := 'TRUE' }",
+      "AUTHOR : ${3:作者}",
+      "FAMILY : ${4:系列}",
+      "NAME : ${1:名称}",
+      "VERSION : ${5:1.0}",
+      "",
+      "VAR_INPUT",
+      "\t${6}",
+      "END_VAR",
+      "",
+      "VAR_OUTPUT",
+      "\t${7}",
+      "END_VAR",
+      "",
+      "VAR_IN_OUT",
+      "\t${8}",
+      "END_VAR",
+      "",
+      "VAR",
+      "\t${9}",
+      "END_VAR",
+      "",
+      "VAR_TEMP",
+      "\t${10}",
+      "END_VAR",
+      "",
+      "BEGIN",
+      "\t${0:// 代码}",
+      "END_FUNCTION_BLOCK"
+    ],
+    "description": "FUNCTION_BLOCK 模板"
+  },
+  "函数模板": {
+    "prefix": "fn",
+    "body": [
+      "FUNCTION \"${1:名称}\" : ${2:数据类型}",
+      "TITLE = '${3:简短说明}'",
+      "{ S7_Optimized_Access := 'TRUE' }",
+      "AUTHOR : ${4:作者}",
+      "FAMILY : ${5:系列}",
+      "NAME : ${1:名称}",
+      "VERSION : ${6:1.0}",
+      "",
+      "VAR_INPUT",
+      "\t${7}",
+      "END_VAR",
+      "",
+      "VAR_OUTPUT",
+      "\t${8}",
+      "END_VAR",
+      "",
+      "VAR_IN_OUT",
+      "\t${9}",
+      "END_VAR",
+      "",
+      "VAR",
+      "\t${10}",
+      "END_VAR",
+      "",
+      "VAR_TEMP",
+      "\t${11}",
+      "END_VAR",
+      "",
+      "BEGIN",
+      "\t${0:// 代码}",
+      "END_FUNCTION"
+    ],
+    "description": "FUNCTION 模板"
+  },
+  "bool_to_byte": {
+    "prefix": "bo2b",
+    "body": [
+      "bool_to_byte(${1:})"
+    ],
+    "description": "类型转换：bool_to_byte"
+  },
+  "bool_to_dword": {
+    "prefix": "bo2dw",
+    "body": [
+      "bool_to_dword(${1:})"
+    ],
+    "description": "类型转换：bool_to_dword"
+  },
+  "bool_to_word": {
+    "prefix": "bo2w",
+    "body": [
+      "bool_to_word(${1:})"
+    ],
+    "description": "类型转换：bool_to_word"
+  },
+  "bool_to_int": {
+    "prefix": "bo2i",
+    "body": [
+      "bool_to_int(${1:})"
+    ],
+    "description": "类型转换：bool_to_int"
+  },
+  "bool_to_dint": {
+    "prefix": "bo2di",
+    "body": [
+      "bool_to_dint(${1:})"
+    ],
+    "description": "类型转换：bool_to_dint"
+  },
+  "byte_to_bool": {
+    "prefix": "b2bo",
+    "body": [
+      "byte_to_bool(${1:})"
+    ],
+    "description": "类型转换：byte_to_bool"
+  },
+  "byte_to_char": {
+    "prefix": "b2c",
+    "body": [
+      "byte_to_char(${1:})"
+    ],
+    "description": "类型转换：byte_to_char"
+  },
+  "byte_to_dword": {
+    "prefix": "b2dw",
+    "body": [
+      "byte_to_dword(${1:})"
+    ],
+    "description": "类型转换：byte_to_dword"
+  },
+  "byte_to_word": {
+    "prefix": "b2w",
+    "body": [
+      "byte_to_word(${1:})"
+    ],
+    "description": "类型转换：byte_to_word"
+  },
+  "byte_to_int": {
+    "prefix": "b2i",
+    "body": [
+      "byte_to_int(${1:})"
+    ],
+    "description": "类型转换：byte_to_int"
+  },
+  "byte_to_dint": {
+    "prefix": "b2di",
+    "body": [
+      "byte_to_dint(${1:})"
+    ],
+    "description": "类型转换：byte_to_dint"
+  },
+  "char_to_byte": {
+    "prefix": "c2b",
+    "body": [
+      "char_to_byte(${1:})"
+    ],
+    "description": "类型转换：char_to_byte"
+  },
+  "char_to_int": {
+    "prefix": "c2i",
+    "body": [
+      "char_to_int(${1:})"
+    ],
+    "description": "类型转换：char_to_int"
+  },
+  "char_to_string": {
+    "prefix": "c2s",
+    "body": [
+      "char_to_string(${1:})"
+    ],
+    "description": "类型转换：char_to_string"
+  },
+  "char_to_wstring": {
+    "prefix": "c2ws",
+    "body": [
+      "char_to_wstring(${1:})"
+    ],
+    "description": "类型转换：char_to_wstring"
+  },
+  "date_to_dint": {
+    "prefix": "d2di",
+    "body": [
+      "date_to_dint(${1:})"
+    ],
+    "description": "类型转换：date_to_dint"
+  },
+  "dint_to_date": {
+    "prefix": "di2d",
+    "body": [
+      "dint_to_date(${1:})"
+    ],
+    "description": "类型转换：dint_to_date"
+  },
+  "dint_to_dword": {
+    "prefix": "di2dw",
+    "body": [
+      "dint_to_dword(${1:})"
+    ],
+    "description": "类型转换：dint_to_dword"
+  },
+  "dint_to_int": {
+    "prefix": "di2i",
+    "body": [
+      "dint_to_int(${1:})"
+    ],
+    "description": "类型转换：dint_to_int"
+  },
+  "dint_to_time": {
+    "prefix": "di2t",
+    "body": [
+      "dint_to_time(${1:})"
+    ],
+    "description": "类型转换：dint_to_time"
+  },
+  "dint_to_tod": {
+    "prefix": "di2tod",
+    "body": [
+      "dint_to_tod(${1:})"
+    ],
+    "description": "类型转换：dint_to_tod"
+  },
+  "dint_to_bool": {
+    "prefix": "di2bo",
+    "body": [
+      "dint_to_bool(${1:})"
+    ],
+    "description": "类型转换：dint_to_bool"
+  },
+  "dint_to_byte": {
+    "prefix": "di2b",
+    "body": [
+      "dint_to_byte(${1:})"
+    ],
+    "description": "类型转换：dint_to_byte"
+  },
+  "dint_to_real": {
+    "prefix": "di2r",
+    "body": [
+      "dint_to_real(${1:})"
+    ],
+    "description": "类型转换：dint_to_real"
+  },
+  "dint_to_string": {
+    "prefix": "di2s",
+    "body": [
+      "dint_to_string(${1:})"
+    ],
+    "description": "类型转换：dint_to_string"
+  },
+  "dint_to_wstring": {
+    "prefix": "di2ws",
+    "body": [
+      "dint_to_wstring(${1:})"
+    ],
+    "description": "类型转换：dint_to_wstring"
+  },
+  "dint_to_word": {
+    "prefix": "di2w",
+    "body": [
+      "dint_to_word(${1:})"
+    ],
+    "description": "类型转换：dint_to_word"
+  },
+  "dword_to_bool": {
+    "prefix": "dw2bo",
+    "body": [
+      "dword_to_bool(${1:})"
+    ],
+    "description": "类型转换：dword_to_bool"
+  },
+  "dword_to_byte": {
+    "prefix": "dw2b",
+    "body": [
+      "dword_to_byte(${1:})"
+    ],
+    "description": "类型转换：dword_to_byte"
+  },
+  "dword_to_dint": {
+    "prefix": "dw2di",
+    "body": [
+      "dword_to_dint(${1:})"
+    ],
+    "description": "类型转换：dword_to_dint"
+  },
+  "dword_to_real": {
+    "prefix": "dw2r",
+    "body": [
+      "dword_to_real(${1:})"
+    ],
+    "description": "类型转换：dword_to_real"
+  },
+  "dword_to_word": {
+    "prefix": "dw2w",
+    "body": [
+      "dword_to_word(${1:})"
+    ],
+    "description": "类型转换：dword_to_word"
+  },
+  "dword_to_int": {
+    "prefix": "dw2i",
+    "body": [
+      "dword_to_int(${1:})"
+    ],
+    "description": "类型转换：dword_to_int"
+  },
+  "int_to_char": {
+    "prefix": "i2c",
+    "body": [
+      "int_to_char(${1:})"
+    ],
+    "description": "类型转换：int_to_char"
+  },
+  "int_to_dint": {
+    "prefix": "i2di",
+    "body": [
+      "int_to_dint(${1:})"
+    ],
+    "description": "类型转换：int_to_dint"
+  },
+  "int_to_word": {
+    "prefix": "i2w",
+    "body": [
+      "int_to_word(${1:})"
+    ],
+    "description": "类型转换：int_to_word"
+  },
+  "int_to_byte": {
+    "prefix": "i2b",
+    "body": [
+      "int_to_byte(${1:})"
+    ],
+    "description": "类型转换：int_to_byte"
+  },
+  "int_to_dword": {
+    "prefix": "i2dw",
+    "body": [
+      "int_to_dword(${1:})"
+    ],
+    "description": "类型转换：int_to_dword"
+  },
+  "int_to_real": {
+    "prefix": "i2r",
+    "body": [
+      "int_to_real(${1:})"
+    ],
+    "description": "类型转换：int_to_real"
+  },
+  "int_to_string": {
+    "prefix": "i2s",
+    "body": [
+      "int_to_string(${1:})"
+    ],
+    "description": "类型转换：int_to_string"
+  },
+  "int_to_wstring": {
+    "prefix": "i2ws",
+    "body": [
+      "int_to_wstring(${1:})"
+    ],
+    "description": "类型转换：int_to_wstring"
+  },
+  "real_to_dint": {
+    "prefix": "r2di",
+    "body": [
+      "real_to_dint(${1:})"
+    ],
+    "description": "类型转换：real_to_dint"
+  },
+  "real_to_dword": {
+    "prefix": "r2dw",
+    "body": [
+      "real_to_dword(${1:})"
+    ],
+    "description": "类型转换：real_to_dword"
+  },
+  "real_to_int": {
+    "prefix": "r2i",
+    "body": [
+      "real_to_int(${1:})"
+    ],
+    "description": "类型转换：real_to_int"
+  },
+  "real_to_string": {
+    "prefix": "r2s",
+    "body": [
+      "real_to_string(${1:})"
+    ],
+    "description": "类型转换：real_to_string"
+  },
+  "real_to_wstring": {
+    "prefix": "r2ws",
+    "body": [
+      "real_to_wstring(${1:})"
+    ],
+    "description": "类型转换：real_to_wstring"
+  },
+  "string_to_char": {
+    "prefix": "s2c",
+    "body": [
+      "string_to_char(${1:})"
+    ],
+    "description": "类型转换：string_to_char"
+  },
+  "string_to_wchar": {
+    "prefix": "s2wc",
+    "body": [
+      "string_to_wchar(${1:})"
+    ],
+    "description": "类型转换：string_to_wchar"
+  },
+  "string_to_int": {
+    "prefix": "s2i",
+    "body": [
+      "string_to_int(${1:})"
+    ],
+    "description": "类型转换：string_to_int"
+  },
+  "string_to_lint": {
+    "prefix": "s2li",
+    "body": [
+      "string_to_lint(${1:})"
+    ],
+    "description": "类型转换：string_to_lint"
+  },
+  "string_to_uint": {
+    "prefix": "s2ui",
+    "body": [
+      "string_to_uint(${1:})"
+    ],
+    "description": "类型转换：string_to_uint"
+  },
+  "string_to_usint": {
+    "prefix": "s2usi",
+    "body": [
+      "string_to_usint(${1:})"
+    ],
+    "description": "类型转换：string_to_usint"
+  },
+  "string_to_dint": {
+    "prefix": "s2di",
+    "body": [
+      "string_to_dint(${1:})"
+    ],
+    "description": "类型转换：string_to_dint"
+  },
+  "string_to_udint": {
+    "prefix": "s2udi",
+    "body": [
+      "string_to_udint(${1:})"
+    ],
+    "description": "类型转换：string_to_udint"
+  },
+  "string_to_real": {
+    "prefix": "s2r",
+    "body": [
+      "string_to_real(${1:})"
+    ],
+    "description": "类型转换：string_to_real"
+  },
+  "string_to_lreal": {
+    "prefix": "s2lr",
+    "body": [
+      "string_to_lreal(${1:})"
+    ],
+    "description": "类型转换：string_to_lreal"
+  },
+  "string_to_wstring": {
+    "prefix": "s2ws",
+    "body": [
+      "string_to_wstring(${1:})"
+    ],
+    "description": "类型转换：string_to_wstring"
+  },
+  "wstring_to_char": {
+    "prefix": "ws2c",
+    "body": [
+      "wstring_to_char(${1:})"
+    ],
+    "description": "类型转换：wstring_to_char"
+  },
+  "wstring_to_wchar": {
+    "prefix": "ws2wc",
+    "body": [
+      "wstring_to_wchar(${1:})"
+    ],
+    "description": "类型转换：wstring_to_wchar"
+  },
+  "wstring_to_int": {
+    "prefix": "ws2i",
+    "body": [
+      "wstring_to_int(${1:})"
+    ],
+    "description": "类型转换：wstring_to_int"
+  },
+  "wstring_to_lint": {
+    "prefix": "ws2li",
+    "body": [
+      "wstring_to_lint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_lint"
+  },
+  "wstring_to_sint": {
+    "prefix": "ws2si",
+    "body": [
+      "wstring_to_sint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_sint"
+  },
+  "wstring_to_uint": {
+    "prefix": "ws2ui",
+    "body": [
+      "wstring_to_uint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_uint"
+  },
+  "wstring_to_usint": {
+    "prefix": "ws2usi",
+    "body": [
+      "wstring_to_usint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_usint"
+  },
+  "wstring_to_dint": {
+    "prefix": "ws2di",
+    "body": [
+      "wstring_to_dint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_dint"
+  },
+  "wstring_to_udint": {
+    "prefix": "ws2udi",
+    "body": [
+      "wstring_to_udint(${1:})"
+    ],
+    "description": "类型转换：wstring_to_udint"
+  },
+  "wstring_to_real": {
+    "prefix": "ws2r",
+    "body": [
+      "wstring_to_real(${1:})"
+    ],
+    "description": "类型转换：wstring_to_real"
+  },
+  "wstring_to_lreal": {
+    "prefix": "ws2lr",
+    "body": [
+      "wstring_to_lreal(${1:})"
+    ],
+    "description": "类型转换：wstring_to_lreal"
+  },
+  "wstring_to_string": {
+    "prefix": "ws2s",
+    "body": [
+      "wstring_to_string(${1:})"
+    ],
+    "description": "类型转换：wstring_to_string"
+  },
+  "time_to_dint": {
+    "prefix": "t2di",
+    "body": [
+      "time_to_dint(${1:})"
+    ],
+    "description": "类型转换：time_to_dint"
+  },
+  "tod_to_dint": {
+    "prefix": "tod2di",
+    "body": [
+      "tod_to_dint(${1:})"
+    ],
+    "description": "类型转换：tod_to_dint"
+  },
+  "word_to_bool": {
+    "prefix": "w2bo",
+    "body": [
+      "word_to_bool(${1:})"
+    ],
+    "description": "类型转换：word_to_bool"
+  },
+  "word_to_byte": {
+    "prefix": "w2b",
+    "body": [
+      "word_to_byte(${1:})"
+    ],
+    "description": "类型转换：word_to_byte"
+  },
+  "word_to_int": {
+    "prefix": "w2i",
+    "body": [
+      "word_to_int(${1:})"
+    ],
+    "description": "类型转换：word_to_int"
+  },
+  "word_to_dint": {
+    "prefix": "w2di",
+    "body": [
+      "word_to_dint(${1:})"
+    ],
+    "description": "类型转换：word_to_dint"
+  },
+  "word_to_dword": {
+    "prefix": "w2dw",
+    "body": [
+      "word_to_dword(${1:})"
+    ],
+    "description": "类型转换：word_to_dword"
+  },
+  "word_to_block_db": {
+    "prefix": "w2db",
+    "body": [
+      "word_to_block_db(${1:})"
+    ],
+    "description": "类型转换：word_to_block_db"
+  },
+  "block_db_to_word": {
+    "prefix": "db2w",
+    "body": [
+      "block_db_to_word(${1:})"
+    ],
+    "description": "类型转换：block_db_to_word"
+  },
+  "bcd_to_int": {
+    "prefix": "bcd2i",
+    "body": [
+      "bcd_to_int(${1:})"
+    ],
+    "description": "类型转换：bcd_to_int"
+  },
+  "word_bcd_to_int": {
+    "prefix": "wbcd2i",
+    "body": [
+      "word_bcd_to_int(${1:})"
+    ],
+    "description": "类型转换：word_bcd_to_int"
+  },
+  "int_to_bcd": {
+    "prefix": "i2bcd",
+    "body": [
+      "int_to_bcd(${1:})"
+    ],
+    "description": "类型转换：int_to_bcd"
+  },
+  "int_to_bcd_word": {
+    "prefix": "i2bcdw",
+    "body": [
+      "int_to_bcd_word(${1:})"
+    ],
+    "description": "类型转换：int_to_bcd_word"
+  },
+  "bcd_to_dint": {
+    "prefix": "bcd2di",
+    "body": [
+      "bcd_to_dint(${1:})"
+    ],
+    "description": "类型转换：bcd_to_dint"
+  },
+  "dword_bcd_to_dint": {
+    "prefix": "dwbcd2di",
+    "body": [
+      "dword_bcd_to_dint(${1:})"
+    ],
+    "description": "类型转换：dword_bcd_to_dint"
+  },
+  "dint_to_bcd": {
+    "prefix": "di2bcd",
+    "body": [
+      "dint_to_bcd(${1:})"
+    ],
+    "description": "类型转换：dint_to_bcd"
+  },
+  "dint_to_bcd_dword": {
+    "prefix": "di2bcddw",
+    "body": [
+      "dint_to_bcd_dword(${1:})"
+    ],
+    "description": "类型转换：dint_to_bcd_dword"
+  },
+  "S7_a_type": {
+    "prefix": "S7_a_type",
+    "body": [
+      "S7_a_type"
+    ],
+    "description": "消息类 x 的消息号输入或归档号输入参数"
+  },
+  "S7_active": {
+    "prefix": "S7_active",
+    "body": [
+      "S7_active"
+    ],
+    "description": "标识参数声明"
+  },
+  "S7_alarm_ui": {
+    "prefix": "S7_alarm_ui",
+    "body": [
+      "S7_alarm_ui"
+    ],
+    "description": "消息服务器 ID（0=默认，1=PCS 7 消息对话框）"
+  },
+  "S7_archive": {
+    "prefix": "S7_archive",
+    "body": [
+      "S7_archive"
+    ],
+    "description": "运行时的过程值归档"
+  },
+  "S7_asset": {
+    "prefix": "S7_asset",
+    "body": [
+      "S7_asset"
+    ],
+    "description": "标识块/图表为资产代理"
+  },
+  "S7_blockview": {
+    "prefix": "S7_blockview",
+    "body": [
+      "S7_blockview"
+    ],
+    "description": "CFC 中块的格式或视图"
+  },
+  "S7_check": {
+    "prefix": "S7_check",
+    "body": [
+      "S7_check"
+    ],
+    "description": "保留给 SIMATIC BATCH（制造指令）"
+  },
+  "S7_co": {
+    "prefix": "S7_co",
+    "body": [
+      "S7_co"
+    ],
+    "description": "标识连接"
+  },
+  "S7_contact": {
+    "prefix": "S7_contact",
+    "body": [
+      "S7_contact"
+    ],
+    "description": "参数属于连接组"
+  },
+  "S7_driver": {
+    "prefix": "S7_driver",
+    "body": [
+      "S7_driver"
+    ],
+    "description": "信号预处理驱动块 ID"
+  },
+  "S7_edit": {
+    "prefix": "S7_edit",
+    "body": [
+      "S7_edit"
+    ],
+    "description": "将参数加入编辑参数/信号表"
+  },
+  "S7_enum": {
+    "prefix": "S7_enum",
+    "body": [
+      "S7_enum"
+    ],
+    "description": "SIMATIC BATCH 枚举"
+  },
+  "S7_event": {
+    "prefix": "S7_event",
+    "body": [
+      "S7_event"
+    ],
+    "description": "参数由 AS 到 OS 变化驱动传送"
+  },
+  "S7_dynamic": {
+    "prefix": "S7_dynamic",
+    "body": [
+      "S7_dynamic"
+    ],
+    "description": "自动注册到 CFC 测试模式"
+  },
+  "S7_hardware": {
+    "prefix": "S7_hardware",
+    "body": [
+      "S7_hardware"
+    ],
+    "description": "模块专用驱动块 ID"
+  },
+  "S7_language": {
+    "prefix": "S7_language",
+    "body": [
+      "S7_language"
+    ],
+    "description": "多语言文本管理的语言与时间戳"
+  },
+  "S7_link": {
+    "prefix": "S7_link",
+    "body": [
+      "S7_link"
+    ],
+    "description": "参数可在 CFC 中互连"
+  },
+  "S7_linklist": {
+    "prefix": "S7_linklist",
+    "body": [
+      "S7_linklist"
+    ],
+    "description": "为 S7-GRAPH 块分配其他块"
+  },
+  "S7_m_c": {
+    "prefix": "S7_m_c",
+    "body": [
+      "S7_m_c"
+    ],
+    "description": "操作员可在 OS 上控制和监视"
+  },
+  "S7_measval": {
+    "prefix": "S7_measval",
+    "body": [
+      "S7_measval"
+    ],
+    "description": "标识测量点"
+  },
+  "S7_mes": {
+    "prefix": "S7_mes",
+    "body": [
+      "S7_mes"
+    ],
+    "description": "参数与 MES 相关"
+  },
+  "S7_message": {
+    "prefix": "S7_message",
+    "body": [
+      "S7_message"
+    ],
+    "description": "标识用于通信的参数"
+  },
+  "S7_param": {
+    "prefix": "S7_param",
+    "body": [
+      "S7_param"
+    ],
+    "description": "参数可在 CFC 中编程"
+  },
+  "S7_pdiag": {
+    "prefix": "S7_pdiag",
+    "body": [
+      "S7_pdiag"
+    ],
+    "description": "过程错误诊断块"
+  },
+  "S7_pdiag_motion": {
+    "prefix": "S7_pdiag_motion",
+    "body": [
+      "S7_pdiag_motion"
+    ],
+    "description": "S7-PDIAG 编译器用 UDT"
+  },
+  "S7_pdiag_s_unit": {
+    "prefix": "S7_pdiag_s_unit",
+    "body": [
+      "S7_pdiag_s_unit"
+    ],
+    "description": "S7-PDIAG 编译器用 UDT"
+  },
+  "S7_pdiag_unit": {
+    "prefix": "S7_pdiag_unit",
+    "body": [
+      "S7_pdiag_unit"
+    ],
+    "description": "S7-PDIAG 编译器用 UDT"
+  },
+  "S7_rawdata": {
+    "prefix": "S7_rawdata",
+    "body": [
+      "S7_rawdata"
+    ],
+    "description": "块实例包含 WinCC 原始数据变量"
+  },
+  "S7_read_back": {
+    "prefix": "S7_read_back",
+    "body": [
+      "S7_read_back"
+    ],
+    "description": "分配给 CFC 的 Chart > Readback 功能"
+  },
+  "S7_sampletime": {
+    "prefix": "S7_sampletime",
+    "body": [
+      "S7_sampletime"
+    ],
+    "description": "自动使用调用看门狗中断 OB 的循环时间"
+  },
+  "S7_server": {
+    "prefix": "S7_server",
+    "body": [
+      "S7_server"
+    ],
+    "description": "参数分配给消息服务器"
+  },
+  "S7_server_1": {
+    "prefix": "S7_server_1",
+    "body": [
+      "S7_server_1"
+    ],
+    "description": "参数分配给连接服务器"
+  },
+  "S7_shortcut": {
+    "prefix": "S7_shortcut",
+    "body": [
+      "S7_shortcut"
+    ],
+    "description": "参数名（最长 16 字符）"
+  },
+  "S7_skipconn": {
+    "prefix": "S7_skipconn",
+    "body": [
+      "S7_skipconn"
+    ],
+    "description": "阻止为互连生成代码"
+  },
+  "S7_state_rep": {
+    "prefix": "S7_state_rep",
+    "body": [
+      "S7_state_rep"
+    ],
+    "description": "在 WinCC 中自动隐藏报警的块"
+  },
+  "S7_string_0": {
+    "prefix": "S7_string_0",
+    "body": [
+      "S7_string_0"
+    ],
+    "description": "二进制值操作员文本 \"0\""
+  },
+  "S7_string_1": {
+    "prefix": "S7_string_1",
+    "body": [
+      "S7_string_1"
+    ],
+    "description": "二进制值操作员文本 \"1\""
+  },
+  "S7_tag": {
+    "prefix": "S7_tag",
+    "body": [
+      "S7_tag"
+    ],
+    "description": "值为 false 时块不进入 OS 变量表"
+  },
+  "S7_tagcollect": {
+    "prefix": "S7_tagcollect",
+    "body": [
+      "S7_tagcollect"
+    ],
+    "description": "保留给 SIMATIC Batch"
+  },
+  "S7_tasklist": {
+    "prefix": "S7_tasklist",
+    "body": [
+      "S7_tasklist"
+    ],
+    "description": "CFC 安装块所用的 OB 列表"
+  },
+  "S7_techparam": {
+    "prefix": "S7_techparam",
+    "body": [
+      "S7_techparam"
+    ],
+    "description": "块用于为工艺功能分配参数"
+  },
+  "S7_trend": {
+    "prefix": "S7_trend",
+    "body": [
+      "S7_trend"
+    ],
+    "description": "限制值所用块输入的分配"
+  },
+  "S7_ts": {
+    "prefix": "S7_ts",
+    "body": [
+      "S7_ts"
+    ],
+    "description": "参数带传送到控制站的时间戳"
+  },
+  "S7_unit": {
+    "prefix": "S7_unit",
+    "body": [
+      "S7_unit"
+    ],
+    "description": "参数物理单位名称"
+  },
+  "S7_visible": {
+    "prefix": "S7_visible",
+    "body": [
+      "S7_visible"
+    ],
+    "description": "使 CFC 参数可见或不可见"
+  },
+  "S7_qc": {
+    "prefix": "S7_qc",
+    "body": [
+      "S7_qc"
+    ],
+    "description": "除过程值外还提供质量代码"
+  },
+  "S7_xarchive": {
+    "prefix": "S7_xarchive",
+    "body": [
+      "S7_xarchive"
+    ],
+    "description": "结构内元素的过程值归档"
+  },
+  "S7_xedit": {
+    "prefix": "S7_xedit",
+    "body": [
+      "S7_xedit"
+    ],
+    "description": "结构内元素加入编辑参数/信号表"
+  },
+  "S7_xm_c": {
+    "prefix": "S7_xm_c",
+    "body": [
+      "S7_xm_c"
+    ],
+    "description": "结构内元素的操作员控制与监视"
+  },
+  "S7_xshortcut": {
+    "prefix": "S7_xshortcut",
+    "body": [
+      "S7_xshortcut"
+    ],
+    "description": "结构内元素参数名（最长 16 字符）"
+  },
+  "S7_xstring_0": {
+    "prefix": "S7_xstring_0",
+    "body": [
+      "S7_xstring_0"
+    ],
+    "description": "结构内元素二进制值操作员文本 \"0\""
+  },
+  "S7_xstring_1": {
+    "prefix": "S7_xstring_1",
+    "body": [
+      "S7_xstring_1"
+    ],
+    "description": "结构内元素二进制值操作员文本 \"1\""
+  },
+  "S7_xtrend": {
+    "prefix": "S7_xtrend",
+    "body": [
+      "S7_xtrend"
+    ],
+    "description": "结构内元素限制值所用块输入的分配"
+  },
+  "S7_xqc": {
+    "prefix": "S7_xqc",
+    "body": [
+      "S7_xqc"
+    ],
+    "description": "结构内元素的质量代码"
+  }
+}

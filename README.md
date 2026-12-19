@@ -12,6 +12,25 @@ VS Code 扩展：通过 TIA Portal Openness（V21）与西门子博途项目进�
 - **编译**：编译所选 PLC 的整个软件，消息进入 VS Code「问题」面板并在输出面板显示。
 - 示例命令 `TIA Automation: Hello`（`tia-automation.hello`）。
 
+## 语言支持
+
+参考 [Gunders89.vscode-scl](https://marketplace.visualstudio.com/items?itemName=Gunders89.vscode-scl)（MIT）对齐其功能，全部语法与片段为原创/整理实现：
+
+- `.scl` / `.SCL` / `.udt` / `.TcPOU` / `.TcGVL`：Siemens SCL 语法高亮（语言 ID `tia-automation-scl`）
+- `.s7dcl`：Siemens S7 声明（V20/V21 SIMATIC SD，语言 ID `tia-automation-s7dcl`）
+- `.db`：Siemens S7 数据块/UDT 源（语言 ID `tia-automation-s7db`）
+- `.s7res`：Siemens S7 多语言资源（语言 ID `tia-automation-s7res`）
+
+语法覆盖：注释（`//`、`(* *)`、`(/* */)`）、`{...}` 属性块与 `S7_*` 系统属性、字符串（`''`/`$'`/`\` 转义）、块声明（含函数返回类型）、段/控制/运算符关键字、数据类型、TRUE/FALSE/NULL、进制/时间/数值字面量、`#` 局部变量、声明变量名、内置函数、类型转换函数（`DINT_TO_REAL` 等）、`REGION/END_REGION` 及区域名、运算符与分号。
+
+代码片段（155 条，前缀与参考插件兼容）：
+
+- 控制结构/声明/模板：`if`、`ife`、`iff`、`iffe`、`case`、`for`、`while`、`repeat`、`nvar`、`struct`、`arr`、`varat`、`region`、`fb`、`fn`
+- 类型转换：`bo2b`、`di2r`、`i2s`、`s2i`、`ws2s` 等
+- S7 系统属性：`S7_a_type`、`S7_m_c`、`S7_xqc` 等
+
+语言配置支持注释、括号与引号自动闭合、`REGION/END_REGION` 折叠、`wordPattern` 及基础缩进规则（含 `CONST`、`CASE` 分支标签等）。
+
 ## 前置条件
 
 - Windows 上已安装 TIA Portal V21，当前账户属于 `Siemens TIA Openness` 组。

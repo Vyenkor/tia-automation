@@ -54,6 +54,64 @@
         "title": "TIA Automation: 同步并编译"
       }
     ],
+    "languages": [
+      {
+        "id": "tia-automation-scl",
+        "aliases": ["Siemens SCL", "SCL"],
+        "extensions": [".scl", ".SCL", ".udt", ".TcPOU", ".TcGVL"],
+        "configuration": "./syntaxes/language-configuration-scl.json"
+      },
+      {
+        "id": "tia-automation-s7dcl",
+        "aliases": ["Siemens S7 Declaration", "S7DCL"],
+        "extensions": [".s7dcl"],
+        "configuration": "./syntaxes/language-configuration-s7dcl.json"
+      },
+      {
+        "id": "tia-automation-s7db",
+        "aliases": ["Siemens S7 Data Block", "S7DB"],
+        "extensions": [".db"],
+        "configuration": "./syntaxes/language-configuration-s7db.json"
+      },
+      {
+        "id": "tia-automation-s7res",
+        "aliases": ["Siemens S7 Multilingual Resource", "S7RES"],
+        "extensions": [".s7res"],
+        "configuration": "./syntaxes/language-configuration-s7res.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "tia-automation-scl",
+        "path": "./snippets/tia-scl.json"
+      },
+      {
+        "language": "tia-automation-s7db",
+        "path": "./snippets/tia-scl.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tia-automation-scl",
+        "scopeName": "source.tia-automation.scl",
+        "path": "./syntaxes/tia-scl.tmLanguage.json"
+      },
+      {
+        "language": "tia-automation-s7dcl",
+        "scopeName": "source.tia-automation.s7dcl",
+        "path": "./syntaxes/tia-s7dcl.tmLanguage.json"
+      },
+      {
+        "language": "tia-automation-s7db",
+        "scopeName": "source.tia-automation.s7db",
+        "path": "./syntaxes/tia-s7db.tmLanguage.json"
+      },
+      {
+        "language": "tia-automation-s7res",
+        "scopeName": "source.tia-automation.s7res",
+        "path": "./syntaxes/tia-s7res.tmLanguage.json"
+      }
+    ],
     "configuration": {
       "title": "TIA Automation",
       "properties": {

@@ -112,3 +112,65 @@ TIA Portal Openness SDK；本处只借鉴其架构与安全思路，不直接复
   源；因此非 SCL 块拉取失败时提示「先编译」，并可在提示中一键「编译后重新拉取」。
 - 注册 `AssemblyResolve` 的方法不得同时直接引用 `Siemens.Engineering` 类型，需拆分为两个
   `[MethodImpl(NoInlining)]` 方法。
+
+---
+
+# TIA 编程语言支持（2026-12-19 拷问确认）
+
+参考插件：`MariuszCzyrnek.tia-viewer`（CMsoft Viewer for TiaPortal）。其实测贡献 4 种语言
+（`.scl`/`.s7dcl`/`.db`/`.s7res`）的 TextMate 语法与语言配置，无 snippets；其余主要是
+LAD/FBD/GRAPH 图形查看器与在线功能。注意该插件 v2.0.0 起为商业闭源 EULA（仅早期
+≤1.1.104 为 MIT），因此**只借鉴语法点，全部原创编写**，不复制其文件内容。
+
+## 范围
+
+- 仅做**语言基础支持**：注册语言 + TextMate 语法高亮 + 语言配置。
+- 不做：snippets、LSP/代码补全/悬停、LAD/FBD/GRAPH 图形查看器。
+- 本轮**不改桥接导出格式**；非 SCL 块仍导出 `.xml`，语言支持对手工放入或未来导出的文件生效。
+
+## 语言与文件类型
+
+| 语言 ID | 扩展名 | 语法覆盖 |
+|---|---|---|
+| `tia-automation-scl` | `.scl` | 注释（`//`、`(* *)`）、`{...}` 属性块、字符串、块声明、段/控制/运算符关键字、数据类型、TRUE/FALSE、进制/时间/数值字面量、`#var` 局部变量、`:=`/`=>`；补充 V21 常用声明与类型 |
+| `tia-automation-s7dcl` | `.s7dcl` | SCL 全部语法点 + `NETWORK/END_NETWORK/RUNG/END_RUNG/TITLE`、逻辑元件（`Contact/Coil/P_Trig/N_Trig/S_SR...`）、`wire#` 标识符 |
+| `tia-automation-s7db` | `.db` | SCL 子集（注释、属性、字符串、块声明、段/类型/常量/数值/局部变量、`:=`） |
+| `tia-automation-s7res` | `.s7res` | `MultiLingualTexts:`、`- id:`、语言代码条目（如 `de-DE:`/`en-US:`）、其他键与引号字符串、`#` 注释 |
+
+- 语言 ID 使用独立命名空间 `tia-automation-*`，避免与参考插件 `tia-*` 同时安装时冲突。
+- 语法文件与语言配置放仓库根目录 `syntaxes/`，通过 `package.json` 的
+  `contributes.languages` / `contributes.grammars` 注册；打包 `.vsix` 时自动包含。
+
+## 语言配置增强
+
+- 注释：`//`、`(* *)`；括号 `{}`、`[]`、`()`；`'`、`"` 自动闭合与包裹。
+- 额外：`REGION`/`END_REGION` 折叠标记、`wordPattern`、基础缩进规则（SCL/DCL/DB 按
+  `VAR_*/STRUCT/IF...THEN/CASE...OF/FOR...DO` 等增加缩进，`END_*`/`ELSE/ELSIF` 减少缩进；
+  s7res 按行尾冒号增加缩进）。
+
+---
+
+# 对齐 Gunders89.vscode-scl 功能（2026-12-19 确认）
+
+参考插件：`Gunders89.vscode-scl`（Siemens SCL，v0.2.1，MIT License）。该插件为纯声明式扩展，
+无 JS 代码与命令，仅包含：语言注册（`siemensscl`，扩展名 `.scl`/`.SCL`/`.udt`/`.TcPOU`/
+`.TcGVL`/`.db`）、TextMate 语法、语言配置、snippets（控制/声明/模板片段、约 86 个类型转换
+片段、55 个 `S7_*` 系统属性片段）。
+
+## 本插件对齐范围
+
+- **代码片段**：新增 `snippets/tia-scl.json`（155 条），注册到 `tia-automation-scl` 与
+  `tia-automation-s7db`（对应参考插件的 `.db`）。前缀与参考插件保持兼容，说明文字改为中文；
+  修正参考插件中的片段错误（如 `wstring_to_string` 函数体误写为 `wstring_to_lreal`）。
+- **语法增强**（`tia-scl` 与 `tia-s7db`）：内置函数（`ABS`、`SEL`、`ROL` 等）、类型转换
+  函数（规则化匹配 `x_to_y`）、`S7_*`/`External*`/`LibVersion`/`InstructionName` 属性、
+  `REGION`/`END_REGION` 后区域名、声明行变量名、运算符与分号、多语言注释 `(/* */)`、
+  单引号字符串 `$'` 与 `\` 转义、`FUNCTION` 返回类型、`CONST`/`END_CONST`、`LABEL`/
+  `END_LABEL`、`TON_TIME`/`TOF_TIME`/`TP_TIME`/`S5TIME`/`DTL` 等类型。
+- **文件关联**：`tia-automation-scl` 扩展名增加 `.SCL`、`.udt`、`.TcPOU`、`.TcGVL`；
+  `.db` 仍归 `tia-automation-s7db`（不合并到 SCL 语言，避免与既有分工冲突）。
+  `.TcPOU`/`.TcGVL` 仅做扩展名关联，不解析其 XML 外壳（与参考插件一致）。
+- **语言配置**：缩进规则补充 `CONST`、`CASE` 数字分支标签、`END_CONST`/`END_TYPE`/
+  `END_LABEL`；scl/s7dcl/s7db 配置保持一致。
+- **不做**：不引入参考插件的语言 ID/scope（`siemensscl`/`source.scl`），避免与已安装的
+  参考插件冲突；不添加其图标等其他资源。

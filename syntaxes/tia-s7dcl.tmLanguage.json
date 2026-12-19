@@ -1,0 +1,147 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Siemens S7 Declaration (TIA Automation)",
+  "scopeName": "source.tia-automation.s7dcl",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributeBlock" },
+    { "include": "#strings" },
+    { "include": "#blockDeclaration" },
+    { "include": "#networkKeywords" },
+    { "include": "#logicElements" },
+    { "include": "#sectionKeywords" },
+    { "include": "#controlKeywords" },
+    { "include": "#operatorWords" },
+    { "include": "#types" },
+    { "include": "#booleanConstants" },
+    { "include": "#typedLiterals" },
+    { "include": "#numbers" },
+    { "include": "#wireIdentifiers" },
+    { "include": "#localVariables" },
+    { "include": "#assignment" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.tia-automation.s7dcl",
+          "begin": "//",
+          "end": "$"
+        },
+        {
+          "name": "comment.block.tia-automation.s7dcl",
+          "begin": "\\(\\*",
+          "end": "\\*\\)"
+        }
+      ]
+    },
+    "attributeBlock": {
+      "name": "meta.attribute-block.tia-automation.s7dcl",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "name": "comment.block.attribute-text.tia-automation.s7dcl",
+          "begin": "\\bS7_CommentBegin\\b",
+          "beginCaptures": {
+            "0": { "name": "support.constant.attribute.tia-automation.s7dcl" }
+          },
+          "end": "\\bS7_CommentEnd\\b",
+          "endCaptures": {
+            "0": { "name": "support.constant.attribute.tia-automation.s7dcl" }
+          }
+        },
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "support.constant.attribute.tia-automation.s7dcl",
+          "match": "(?i)\\b(S7_[A-Za-z0-9_]+|ExternalAccessible|ExternalWritable|ExternalVisible|ExternalReadOnly)\\b"
+        },
+        { "include": "#assignment" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.tia-automation.s7dcl",
+          "begin": "\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.single.tia-automation.s7dcl",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.tia-automation.s7dcl",
+              "match": "''"
+            }
+          ]
+        }
+      ]
+    },
+    "blockDeclaration": {
+      "match": "(?i)\\b(END_ORGANIZATION_BLOCK|ORGANIZATION_BLOCK|END_FUNCTION_BLOCK|FUNCTION_BLOCK|END_FUNCTION|FUNCTION|END_DATA_BLOCK|DATA_BLOCK|END_TYPE|TYPE)\\b(?:\\s+(\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "keyword.declaration.block.tia-automation.s7dcl" },
+        "2": { "name": "entity.name.function.tia-automation.s7dcl" }
+      }
+    },
+    "networkKeywords": {
+      "name": "keyword.declaration.network.tia-automation.s7dcl",
+      "match": "(?i)\\b(NETWORK|END_NETWORK|RUNG|END_RUNG|TITLE)\\b"
+    },
+    "logicElements": {
+      "name": "support.function.logic-element.tia-automation.s7dcl",
+      "match": "\\b(EQ_Contact|GE_Contact|GT_Contact|LE_Contact|LT_Contact|NE_Contact|I_Contact|Contact|N_Trig|P_Trig|R_Coil|S_Coil|Coil|S_SR|RS_SR|A|O|X)\\b"
+    },
+    "sectionKeywords": {
+      "name": "keyword.declaration.section.tia-automation.s7dcl",
+      "match": "(?i)\\b(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_TEMP|VAR_CONSTANT|VAR_GLOBAL|VAR_STAT|VAR_INST|VAR|END_VAR|CONSTANT|RETAIN|NON_RETAIN|STRUCT|END_STRUCT|BEGIN|REGION|END_REGION|VERSION|AUTHOR|FAMILY|NAME|AT)\\b"
+    },
+    "controlKeywords": {
+      "name": "keyword.control.tia-automation.s7dcl",
+      "match": "(?i)\\b(IF|THEN|ELSIF|ELSE|END_IF|CASE|OF|END_CASE|FOR|TO|BY|DO|END_FOR|WHILE|END_WHILE|REPEAT|UNTIL|END_REPEAT|EXIT|CONTINUE|RETURN|GOTO)\\b"
+    },
+    "operatorWords": {
+      "name": "keyword.operator.word.tia-automation.s7dcl",
+      "match": "(?i)\\b(AND|OR|XOR|NOT|MOD|DIV)\\b"
+    },
+    "types": {
+      "name": "storage.type.tia-automation.s7dcl",
+      "match": "(?i)\\b(BOOL|BYTE|WORD|DWORD|LWORD|SINT|INT|DINT|LINT|USINT|UINT|UDINT|ULINT|REAL|LREAL|TIME|LTIME|DATE|TIME_OF_DAY|TOD|LTOD|DATE_AND_TIME|DT|LDT|CHAR|WCHAR|STRING|WSTRING|ARRAY|POINTER|VARIANT|ANY|VOID|TIMER|COUNTER|IEC_TIMER|IEC_COUNTER|BLOCK_DB|BLOCK_FB|BLOCK_FC|BLOCK_OB|DB_ANY|HW_ANY|HW_IO|HW_DEVICE)\\b"
+    },
+    "booleanConstants": {
+      "name": "constant.language.tia-automation.s7dcl",
+      "match": "(?i)\\b(TRUE|FALSE|NULL)\\b"
+    },
+    "typedLiterals": {
+      "name": "constant.numeric.time.tia-automation.s7dcl",
+      "match": "(?i)\\b(LTIME|LTOD|LDT|TIME_OF_DAY|DATE_AND_TIME|TIME|TOD|DATE|T|LT|D|DT)#[^\\s;,)]+"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.based.tia-automation.s7dcl",
+          "match": "(?i)\\b(16#[0-9a-f_]+|2#[01_]+|8#[0-7_]+)\\b"
+        },
+        {
+          "name": "constant.numeric.tia-automation.s7dcl",
+          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "wireIdentifiers": {
+      "name": "variable.other.wire.tia-automation.s7dcl",
+      "match": "\\bwire#[A-Za-z0-9_.]+"
+    },
+    "localVariables": {
+      "name": "variable.other.local.tia-automation.s7dcl",
+      "match": "#[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
+    },
+    "assignment": {
+      "name": "keyword.operator.assignment.tia-automation.s7dcl",
+      "match": ":=|=>"
+    }
+  }
+}

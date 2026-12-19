@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Siemens S7 Multilingual Resource (TIA Automation)",
+  "scopeName": "source.tia-automation.s7res",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#rootKey" },
+    { "include": "#idEntry" },
+    { "include": "#cultureEntry" },
+    { "include": "#otherKey" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.tia-automation.s7res",
+      "match": "#.*$"
+    },
+    "rootKey": {
+      "name": "keyword.declaration.tia-automation.s7res",
+      "match": "^\\s*(MultiLingualTexts)\\s*:"
+    },
+    "idEntry": {
+      "match": "^\\s*(-\\s*id)\\s*:\\s*(\\S+)",
+      "captures": {
+        "1": { "name": "keyword.declaration.tia-automation.s7res" },
+        "2": { "name": "constant.other.id.tia-automation.s7res" }
+      }
+    },
+    "cultureEntry": {
+      "begin": "^\\s*([a-z]{2}-[A-Z]{2})\\s*:",
+      "beginCaptures": {
+        "1": { "name": "support.constant.culture.tia-automation.s7res" }
+      },
+      "end": "$",
+      "contentName": "string.unquoted.tia-automation.s7res",
+      "patterns": [
+        {
+          "name": "string.quoted.double.tia-automation.s7res",
+          "begin": "\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.single.tia-automation.s7res",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.tia-automation.s7res",
+              "match": "''"
+            }
+          ]
+        }
+      ]
+    },
+    "otherKey": {
+      "name": "support.type.property-name.tia-automation.s7res",
+      "match": "^\\s*([A-Za-z_][A-Za-z0-9_-]*)\\s*:"
+    }
+  }
+}
