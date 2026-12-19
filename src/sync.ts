@@ -9,6 +9,7 @@ import {
   sha256,
   writeManifest,
 } from './manifest';
+import { formatDiagnostic, validateBlockXml } from './simaticml/validate';
 
 export interface RemoteBlock {
   name: string;
@@ -195,8 +196,27 @@ export async function pushBlocks(
     toPush.push(candidate);
   }
 
-  if (toPush.length > 0) {
-    const files = toPush.map((c) => ({
+  const validated: Candidate[] = [];
+  for (const candidate of toPush) {
+    const content = fs.readFileSync(candidate.abs, 'utf8');
+    if (candidate.kind === 'xml') {
+      const diagnostics = validateBlockXml(content);
+      const errors = diagnostics.filter((item) => item.severity === 'error');
+      if (errors.length > 0) {
+        log(`[push] 校验失败 ${candidate.rel}: ${errors.map(formatDiagnostic).join('；')}`);
+        const extra = errors.length > 1 ? ` 等 ${errors.length} 处` : '';
+        summary.failed.push(`${candidate.rel}（校验失败：${formatDiagnostic(errors[0])}${extra}）`);
+        continue;
+      }
+      diagnostics
+        .filter((item) => item.severity === 'warning')
+        .forEach((item) => log(`[push] 校验警告 ${candidate.rel}: ${formatDiagnostic(item)}`));
+    }
+    validated.push(candidate);
+  }
+
+  if (validated.length > 0) {
+    const files = validated.map((c) => ({
       name: c.name,
       groupPath: c.groupPath,
       kind: c.kind,
@@ -220,7 +240,7 @@ export async function pushBlocks(
     }
 
     pushResponse.results.forEach((result, index) => {
-      const candidate = toPush[index];
+      const candidate = validated[index];
       if (!candidate) {
         return;
       }
@@ -242,6 +262,22 @@ export async function pushBlocks(
 
   writeManifest(root, manifest);
   return summary;
+}
+
+export async function fetchRemoteBlock(
+  bridge: BridgeClient,
+  name: string,
+  groupPath: string[]
+): Promise<RemoteBlock> {
+  const response = await bridge.request<ExportBlocksResponse>('exportBlocks', { name, groupPath });
+  const block = response.blocks.find((b) => b.name === name && sameGroupPath(b.groupPath, groupPath));
+  if (!block) {
+    throw new Error('在 TIA 中未找到该块');
+  }
+  if (block.kind === 'error') {
+    throw new Error(block.error ?? '导出失败');
+  }
+  return block;
 }
 
 export async function exportSingleBlock(

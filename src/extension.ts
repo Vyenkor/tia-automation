@@ -4,12 +4,28 @@ import * as vscode from 'vscode';
 import { BridgeClient } from './bridge';
 import { CompileResult, applyCompileResult } from './diagnostics';
 import { blockKey, blockRelPath, readManifest, writeManifest } from './manifest';
-import { ListBlocksResponse, RemoteMeta, exportSingleBlock, pullBlocks, pushBlocks } from './sync';
+import {
+  buildErrorDocument,
+  buildPreviewFromSource,
+  buildPreviewFromXml,
+  PreviewDocument,
+} from './preview/document';
+import { BlockPreviewPanel, PreviewTarget } from './preview/panel';
+import { Diagnostic as BlockDiagnostic } from './simaticml/model';
+import { validateBlockXml } from './simaticml/validate';
+import {
+  ListBlocksResponse,
+  RemoteBlock,
+  RemoteMeta,
+  exportSingleBlock,
+  fetchRemoteBlock,
+  pullBlocks,
+  pushBlocks,
+} from './sync';
 import { BlockElement, TiaTreeProvider } from './tree';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-const PROJECT_PATH_KEY = 'tiaAutomation.projectPath';
 const DEFAULT_TIA_LOCATION = 'D:\\TIAV21\\Portal V21';
 
 let deactivateHook: (() => Promise<void>) | undefined;
@@ -22,6 +38,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const output = vscode.window.createOutputChannel('TIA Automation');
   const diagnostics = vscode.languages.createDiagnosticCollection('tiaAutomation');
+  const blockDiagnostics = vscode.languages.createDiagnosticCollection('tiaAutomationBlock');
+  const previewPanel = new BlockPreviewPanel();
+  let localPreviewPath: string | undefined;
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   const treeProvider = new TiaTreeProvider();
   const treeView = vscode.window.createTreeView('tiaAutomation.explorer', {
@@ -74,6 +93,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const exePath = path.join(context.extensionPath, 'bin', 'TiaAutomation.Bridge.exe');
       bridge = new BridgeClient(exePath, tiaLocation, output, (message) => {
         if (state === 'connected' || state === 'connecting') {
+          const wasConnected = state === 'connected';
           state = 'error';
           lastError = message;
           selectedPlc = '';
@@ -81,6 +101,9 @@ export function activate(context: vscode.ExtensionContext): void {
           remoteBlocks = [];
           updateStatusBar();
           updateTree();
+          if (wasConnected && previewPanel.currentTarget?.kind === 'remote') {
+            void previewPanel.setNotice('已断开连接，内容可能过期');
+          }
         }
       });
     }
@@ -88,9 +111,10 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const updateTree = (): void => {
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (state === 'connected' && root) {
-      treeProvider.setData(selectedPlc, remoteBlocks, readManifest(root), root);
+    if (state === 'connected') {
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const manifest = root ? readManifest(root) : { projectPath: '', plc: '', blocks: {} };
+      treeProvider.setData(selectedPlc, remoteBlocks, manifest, root ?? '');
     } else {
       treeProvider.setDisconnected();
     }
@@ -131,28 +155,226 @@ export function activate(context: vscode.ExtensionContext): void {
     return true;
   };
 
+  const workspaceRoot = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+  const isInBlocksFolder = (fsPath: string): boolean => {
+    const root = workspaceRoot();
+    if (!root) {
+      return false;
+    }
+    const relative = path.relative(root, fsPath);
+    return relative === 'blocks' || relative.startsWith('blocks' + path.sep);
+  };
+
+  const isBlockXmlPath = (fsPath: string): boolean =>
+    isInBlocksFolder(fsPath) && path.extname(fsPath).toLowerCase() === '.xml';
+
+  const relativePathLabel = (fsPath: string): string => {
+    const root = workspaceRoot();
+    if (root) {
+      const relative = path.relative(root, fsPath);
+      if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+        return relative.split(path.sep).join('/');
+      }
+    }
+    return path.basename(fsPath);
+  };
+
+  const resolveEditorUri = (arg?: unknown): vscode.Uri | undefined => {
+    if (arg && typeof arg === 'object' && 'fsPath' in arg && 'scheme' in arg) {
+      return arg as vscode.Uri;
+    }
+    return vscode.window.activeTextEditor?.document.uri;
+  };
+
+  const applyValidationDiagnostics = (uri: vscode.Uri, items: BlockDiagnostic[]): void => {
+    const converted = items.map((item) => {
+      const line = Math.max(0, item.line - 1);
+      const column = Math.max(0, item.column - 1);
+      const diagnostic = new vscode.Diagnostic(
+        new vscode.Range(line, column, line, column + 1),
+        item.message,
+        item.severity === 'error'
+          ? vscode.DiagnosticSeverity.Error
+          : vscode.DiagnosticSeverity.Warning
+      );
+      diagnostic.source = 'TIA Automation';
+      return diagnostic;
+    });
+    blockDiagnostics.set(uri, converted);
+  };
+
+  const validateActiveBlock = async (arg?: unknown): Promise<void> => {
+    const uri = resolveEditorUri(arg);
+    if (!uri || uri.scheme !== 'file') {
+      vscode.window.showWarningMessage('请先打开工作区 blocks/ 下的块 XML 文件');
+      return;
+    }
+    if (!isBlockXmlPath(uri.fsPath)) {
+      vscode.window.showWarningMessage('「TIA: 校验块」仅适用于工作区 blocks/ 下的 .xml 块文件');
+      return;
+    }
+    try {
+      const activeDocument = vscode.window.activeTextEditor?.document;
+      const text =
+        activeDocument && activeDocument.uri.fsPath === uri.fsPath
+          ? activeDocument.getText()
+          : fs.readFileSync(uri.fsPath, 'utf8');
+      const items = validateBlockXml(text);
+      applyValidationDiagnostics(uri, items);
+      const errors = items.filter((item) => item.severity === 'error').length;
+      const warnings = items.length - errors;
+      if (errors > 0) {
+        vscode.window.showErrorMessage(`校验失败：${errors} 个错误，${warnings} 个警告（详见「问题」面板）`);
+      } else if (warnings > 0) {
+        vscode.window.showWarningMessage(`校验通过，但有 ${warnings} 个警告（详见「问题」面板）`);
+      } else {
+        vscode.window.showInformationMessage('校验通过：未发现问题');
+      }
+    } catch (error) {
+      vscode.window.showErrorMessage(`校验块失败: ${formatError(error)}`);
+    }
+  };
+
+  const renderRemoteDocument = (
+    meta: RemoteMeta,
+    plcName: string,
+    block: RemoteBlock,
+    notice: string | undefined,
+    stale: boolean
+  ): PreviewDocument => {
+    const pathLabel = [...meta.groupPath, meta.name].join('/');
+    const sourceLabel = `PLC ${plcName} · ${pathLabel}${stale ? '（上次导出，可能已过期）' : '（实时导出）'}`;
+    if (block.kind === 'scl') {
+      return buildPreviewFromSource(block.content ?? '', 'scl', {
+        name: block.name,
+        sourceLabel,
+        notice,
+        canRefresh: true,
+      });
+    }
+    return buildPreviewFromXml(block.content ?? '', {
+      name: block.name,
+      sourceLabel,
+      notice,
+      canRefresh: true,
+    });
+  };
+
+  const createRemoteTarget = (meta: RemoteMeta): PreviewTarget => {
+    const plcName = selectedPlc;
+    let cached: RemoteBlock | undefined;
+    return {
+      kind: 'remote',
+      build: async (notice?: string) => {
+        if (notice !== undefined && cached) {
+          return renderRemoteDocument(meta, plcName, cached, notice, true);
+        }
+        const block = await fetchRemoteBlock(getBridge(), meta.name, meta.groupPath);
+        cached = block;
+        return renderRemoteDocument(meta, plcName, block, notice, false);
+      },
+      refresh: async () => {
+        const block = await fetchRemoteBlock(getBridge(), meta.name, meta.groupPath);
+        cached = block;
+        return renderRemoteDocument(meta, plcName, block, undefined, false);
+      },
+    };
+  };
+
+  const openRemotePreview = async (meta: RemoteMeta, allowCompileRetry: boolean): Promise<void> => {
+    const target = createRemoteTarget(meta);
+    try {
+      output.show(true);
+      log(`[browse] 实时导出块 ${meta.name}…`);
+      const document = await target.build();
+      localPreviewPath = undefined;
+      previewPanel.show(target, document);
+      log(`[browse] 已渲染块 ${meta.name}`);
+    } catch (error) {
+      const message = formatError(error);
+      log(`[browse] 浏览块 ${meta.name} 失败: ${message}`);
+      const sourceLabel = `PLC ${selectedPlc} · ${[...meta.groupPath, meta.name].join('/')}`;
+      localPreviewPath = undefined;
+      previewPanel.show(
+        target,
+        buildErrorDocument(meta.name, `浏览块失败：${message}`, { sourceLabel, canRefresh: true })
+      );
+      if (allowCompileRetry) {
+        const choice = await vscode.window.showErrorMessage(
+          `浏览块 ${meta.name} 失败: ${message}`,
+          '编译后重试'
+        );
+        if (choice === '编译后重试') {
+          const compiled = await compile();
+          if (compiled && state === 'connected') {
+            await openRemotePreview(meta, false);
+          }
+        }
+      } else {
+        vscode.window.showErrorMessage(`浏览块 ${meta.name} 失败: ${message}`);
+      }
+    }
+  };
+
+  const browseBlock = async (element?: BlockElement): Promise<void> => {
+    if (!element || element.type !== 'block') {
+      return;
+    }
+    if (!requireConnected()) {
+      return;
+    }
+    await openRemotePreview(element.meta, true);
+  };
+
+  const buildLocalDocument = (fsPath: string, notice?: string): PreviewDocument => {
+    const text = fs.readFileSync(fsPath, 'utf8');
+    const ext = path.extname(fsPath).toLowerCase();
+    const name = path.basename(fsPath, ext);
+    const sourceLabel = relativePathLabel(fsPath);
+    if (ext === '.scl') {
+      return buildPreviewFromSource(text, 'scl', { name, sourceLabel, notice });
+    }
+    if (ext === '.db') {
+      return buildPreviewFromSource(text, 's7db', { name, sourceLabel, notice });
+    }
+    return buildPreviewFromXml(text, { name, sourceLabel, notice });
+  };
+
+  const browseBlockFile = async (arg?: unknown): Promise<void> => {
+    const uri = resolveEditorUri(arg);
+    if (!uri || uri.scheme !== 'file') {
+      vscode.window.showWarningMessage('请先打开工作区 blocks/ 下的块文件');
+      return;
+    }
+    const fsPath = uri.fsPath;
+    if (!isInBlocksFolder(fsPath)) {
+      vscode.window.showWarningMessage('「浏览块」仅适用于工作区 blocks/ 目录下的块文件');
+      return;
+    }
+    const ext = path.extname(fsPath).toLowerCase();
+    if (ext !== '.xml' && ext !== '.scl' && ext !== '.db') {
+      vscode.window.showWarningMessage('仅支持浏览 .xml / .scl / .db 块文件');
+      return;
+    }
+    try {
+      const target: PreviewTarget = {
+        kind: 'local',
+        build: (notice?: string) => buildLocalDocument(fsPath, notice),
+      };
+      const document = await target.build();
+      localPreviewPath = fsPath;
+      previewPanel.show(target, document);
+    } catch (error) {
+      const message = formatError(error);
+      log(`[browse] 打开本地块失败 ${fsPath}: ${message}`);
+      vscode.window.showErrorMessage(`浏览块失败: ${message}`);
+    }
+  };
+
   const connect = async (): Promise<void> => {
     if (state === 'connecting' || state === 'connected') {
       return;
-    }
-    const root = requireWorkspace();
-    if (!root) {
-      return;
-    }
-
-    let projectPath = context.workspaceState.get<string>(PROJECT_PATH_KEY);
-    if (!projectPath || !fs.existsSync(projectPath)) {
-      const picked = await vscode.window.showOpenDialog({
-        canSelectMany: false,
-        openLabel: '选择 TIA 项目',
-        filters: { 'TIA V21 项目': ['ap21'] },
-        defaultUri: vscode.Uri.file(root),
-      });
-      if (!picked || picked.length === 0) {
-        return;
-      }
-      projectPath = picked[0].fsPath;
-      await context.workspaceState.update(PROJECT_PATH_KEY, projectPath);
     }
 
     state = 'connecting';
@@ -164,16 +386,19 @@ export function activate(context: vscode.ExtensionContext): void {
         projectPath: string;
         plcs: string[];
         selectedPlc: string;
-      }>('connect', { projectPath });
+      }>('connect');
 
       availablePlcs = result.plcs;
       selectedPlc = result.selectedPlc;
-      currentProjectPath = projectPath;
+      currentProjectPath = result.projectPath;
 
-      const manifest = readManifest(root);
-      manifest.projectPath = projectPath;
-      manifest.plc = selectedPlc;
-      writeManifest(root, manifest);
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      if (root) {
+        const manifest = readManifest(root);
+        manifest.projectPath = result.projectPath;
+        manifest.plc = selectedPlc;
+        writeManifest(root, manifest);
+      }
 
       const listResponse = await getBridge().request<ListBlocksResponse>('listBlocks');
       remoteBlocks = listResponse.blocks;
@@ -185,9 +410,9 @@ export function activate(context: vscode.ExtensionContext): void {
       updateStatusBar();
       updateTree();
       output.show(true);
-      log(`[connect] 已连接项目: ${projectPath}，PLC: ${selectedPlc}，已读取 ${remoteBlocks.length} 个程序块`);
+      log(`[connect] 已连接已打开的博途项目: ${result.projectPath}，PLC: ${selectedPlc}，已读取 ${remoteBlocks.length} 个程序块`);
       vscode.window.showInformationMessage(
-        `已连接 TIA 项目，PLC: ${selectedPlc}（${remoteBlocks.length} 个程序块）`
+        `已连接博途项目，PLC: ${selectedPlc}（${remoteBlocks.length} 个程序块）`
       );
     } catch (error) {
       state = 'error';
@@ -221,6 +446,9 @@ export function activate(context: vscode.ExtensionContext): void {
     updateStatusBar();
     updateTree();
     log('[disconnect] 已断开连接');
+    if (previewPanel.currentTarget?.kind === 'remote') {
+      void previewPanel.setNotice('已断开连接，内容可能过期');
+    }
   };
 
   const selectPlc = async (): Promise<void> => {
@@ -530,7 +758,9 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar,
     output,
     diagnostics,
+    blockDiagnostics,
     treeView,
+    previewPanel,
     vscode.commands.registerCommand('tia-automation.statusBarClick', statusBarClick),
     vscode.commands.registerCommand('tia-automation.connect', connect),
     vscode.commands.registerCommand('tia-automation.disconnect', disconnect),
@@ -542,6 +772,26 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('tia-automation.refreshTree', refreshTree),
     vscode.commands.registerCommand('tia-automation.openBlock', openBlock),
     vscode.commands.registerCommand('tia-automation.pullBlock', pullBlock),
+    vscode.commands.registerCommand('tia-automation.browseBlock', browseBlock),
+    vscode.commands.registerCommand('tia-automation.browseBlockFile', browseBlockFile),
+    vscode.commands.registerCommand('tia-automation.validateBlock', validateActiveBlock),
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      if (document.uri.scheme !== 'file') {
+        return;
+      }
+      const fsPath = document.uri.fsPath;
+      if (isBlockXmlPath(fsPath)) {
+        applyValidationDiagnostics(document.uri, validateBlockXml(document.getText()));
+      }
+      if (localPreviewPath === fsPath && previewPanel.currentTarget?.kind === 'local') {
+        void previewPanel.reload();
+      }
+    }),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      if (document.uri.scheme === 'file' && isBlockXmlPath(document.uri.fsPath)) {
+        blockDiagnostics.delete(document.uri);
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('tiaAutomation.tiaPortalLocation') && state === 'disconnected') {
         bridge?.stop();
@@ -554,6 +804,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   deactivateHook = async () => {
     await disconnect();
+    previewPanel.dispose();
     bridge?.stop();
   };
 }

@@ -153,7 +153,7 @@ namespace TiaAutomation.Bridge
                 case "ping":
                     return new Dictionary<string, object> { { "version", "0.0.1" } };
                 case "connect":
-                    return session.Connect(GetString(parameters, "projectPath"));
+                    return session.Connect();
                 case "disconnect":
                     session.Disconnect();
                     return new Dictionary<string, object> { { "disconnected", true } };

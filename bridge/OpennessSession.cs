@@ -23,59 +23,85 @@ namespace TiaAutomation.Bridge
         private Project _project;
         private List<PlcSoftware> _plcs;
         private PlcSoftware _plc;
+        private bool _attached;
 
-        public Dictionary<string, object> Connect(string projectPath)
+        public Dictionary<string, object> Connect()
         {
             Disconnect();
 
-            if (string.IsNullOrWhiteSpace(projectPath) || !File.Exists(projectPath))
+            TiaPortal attached = null;
+            Project chosen = null;
+            List<PlcSoftware> plcs = null;
+            Exception lastError = null;
+
+            var processes = TiaPortal.GetProcesses().ToList();
+            if (processes.Count == 0)
             {
-                throw new BridgeException("file_not_found", "项目文件不存在: " + projectPath);
+                throw new BridgeException("tia_not_running", "未检测到正在运行的 TIA Portal，请先在博途中打开项目");
             }
 
-            TiaPortal tia = null;
-            try
+            foreach (var process in processes)
             {
-                tia = new TiaPortal(TiaPortalMode.WithoutUserInterface);
-                var project = tia.Projects.Open(new FileInfo(projectPath));
-                var plcs = CollectPlcs(project);
-                if (plcs.Count == 0)
+                TiaPortal candidate = null;
+                try
                 {
-                    try { project.Close(); } catch { }
-                    throw new BridgeException("no_plc", "项目中没有找到 PLC");
+                    candidate = process.Attach();
+                    foreach (Project project in candidate.Projects)
+                    {
+                        var candidatePlcs = CollectPlcs(project);
+                        if (candidatePlcs.Count > 0)
+                        {
+                            attached = candidate;
+                            chosen = project;
+                            plcs = candidatePlcs;
+                            break;
+                        }
+                    }
+
+                    if (chosen != null)
+                    {
+                        break;
+                    }
+
+                    candidate.Dispose();
                 }
-
-                _tia = tia;
-                _project = project;
-                _plcs = plcs;
-                _plc = plcs[0];
-
-                return new Dictionary<string, object>
+                catch (Exception ex)
                 {
-                    { "projectPath", projectPath },
-                    { "plcs", plcs.Select(p => p.Name).ToList() },
-                    { "selectedPlc", _plc.Name }
-                };
+                    lastError = ex;
+                    if (candidate != null)
+                    {
+                        try { candidate.Dispose(); } catch { }
+                    }
+                }
             }
-            catch (Exception ex)
+
+            if (chosen == null)
             {
-                if (tia != null)
+                if (lastError != null)
                 {
-                    try { tia.Dispose(); } catch { }
+                    throw new BridgeException("attach_failed", "连接已打开的 TIA Portal 失败: " + lastError.Message);
                 }
 
-                if (ex is BridgeException)
-                {
-                    throw;
-                }
-
-                throw new BridgeException("connect_failed", "打开项目失败（可能正被 TIA Portal 占用）: " + ex.Message);
+                throw new BridgeException("no_open_project", "正在运行的 TIA Portal 中没有已打开的项目，请先在博途中打开项目");
             }
+
+            _tia = attached;
+            _project = chosen;
+            _plcs = plcs;
+            _plc = plcs[0];
+            _attached = true;
+
+            return new Dictionary<string, object>
+            {
+                { "projectPath", chosen.Path.FullName },
+                { "plcs", plcs.Select(p => p.Name).ToList() },
+                { "selectedPlc", _plc.Name }
+            };
         }
 
         public void Disconnect()
         {
-            if (_project != null)
+            if (_project != null && !_attached)
             {
                 try { _project.Close(); } catch { }
             }
@@ -89,6 +115,7 @@ namespace TiaAutomation.Bridge
             _project = null;
             _plcs = null;
             _plc = null;
+            _attached = false;
         }
 
         public Dictionary<string, object> SelectPlc(string plcName)

@@ -3,6 +3,8 @@ src/**
 docs/**
 bridge/**
 scripts/**
+test/**
+.test-dist/**
 .tia-automation/**
 esbuild.js
 tsconfig.json

@@ -2,10 +2,14 @@
   "name": "tia-automation",
   "displayName": "tiaAutomation",
   "description": "此为测试版插件待补充",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "publisher": "WeixiQi",
   "author": "Weixi Qi",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vaveinn/tia-automation.git"
+  },
   "icon": "icon.png",
   "engines": {
     "vscode": "^1.85.0"
@@ -110,6 +114,21 @@
         "command": "tia-automation.pullBlock",
         "title": "TIA Automation: 拉取此块",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tia-automation.browseBlock",
+        "title": "TIA Automation: 浏览块",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "tia-automation.browseBlockFile",
+        "title": "TIA Automation: 浏览块",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "tia-automation.validateBlock",
+        "title": "TIA Automation: 校验块",
+        "icon": "$(checklist)"
       }
     ],
     "menus": {
@@ -120,6 +139,14 @@
         },
         {
           "command": "tia-automation.pullBlock",
+          "when": "false"
+        },
+        {
+          "command": "tia-automation.browseBlock",
+          "when": "false"
+        },
+        {
+          "command": "tia-automation.browseBlockFile",
           "when": "false"
         }
       ],
@@ -167,6 +194,11 @@
           "group": "1_open@1"
         },
         {
+          "command": "tia-automation.browseBlock",
+          "when": "view == tiaAutomation.explorer && viewItem == tiaBlock",
+          "group": "1_open@2"
+        },
+        {
           "command": "tia-automation.pullBlock",
           "when": "view == tiaAutomation.explorer && viewItem == tiaBlock",
           "group": "2_pull@1"
@@ -186,31 +218,74 @@
           "when": "view == tiaAutomation.explorer && (viewItem == tiaBlock || viewItem == tiaGroup || viewItem == tiaPlc)",
           "group": "9_refresh@1"
         }
+      ],
+      "explorer/context": [
+        {
+          "command": "tia-automation.browseBlockFile",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db)",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "tia-automation.browseBlockFile",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db)",
+          "group": "navigation@20"
+        },
+        {
+          "command": "tia-automation.validateBlock",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && resourceExtname == .xml",
+          "group": "navigation@21"
+        }
       ]
     },
     "languages": [
       {
         "id": "tia-automation-scl",
-        "aliases": ["Siemens SCL", "SCL"],
-        "extensions": [".scl", ".SCL", ".udt", ".TcPOU", ".TcGVL"],
+        "aliases": [
+          "Siemens SCL",
+          "SCL"
+        ],
+        "extensions": [
+          ".scl",
+          ".SCL",
+          ".udt",
+          ".TcPOU",
+          ".TcGVL"
+        ],
         "configuration": "./syntaxes/language-configuration-scl.json"
       },
       {
         "id": "tia-automation-s7dcl",
-        "aliases": ["Siemens S7 Declaration", "S7DCL"],
-        "extensions": [".s7dcl"],
+        "aliases": [
+          "Siemens S7 Declaration",
+          "S7DCL"
+        ],
+        "extensions": [
+          ".s7dcl"
+        ],
         "configuration": "./syntaxes/language-configuration-s7dcl.json"
       },
       {
         "id": "tia-automation-s7db",
-        "aliases": ["Siemens S7 Data Block", "S7DB"],
-        "extensions": [".db"],
+        "aliases": [
+          "Siemens S7 Data Block",
+          "S7DB"
+        ],
+        "extensions": [
+          ".db"
+        ],
         "configuration": "./syntaxes/language-configuration-s7db.json"
       },
       {
         "id": "tia-automation-s7res",
-        "aliases": ["Siemens S7 Multilingual Resource", "S7RES"],
-        "extensions": [".s7res"],
+        "aliases": [
+          "Siemens S7 Multilingual Resource",
+          "S7RES"
+        ],
+        "extensions": [
+          ".s7res"
+        ],
         "configuration": "./syntaxes/language-configuration-s7res.json"
       }
     ],
@@ -259,6 +334,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/test.js",
     "build": "node esbuild.js && node scripts/build-bridge.js",
     "watch": "node esbuild.js --watch",
     "vscode:prepublish": "npm run build"

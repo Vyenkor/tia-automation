@@ -4,3 +4,4 @@ bin/
 bridge/bin/
 bridge/obj/
 *.vsix
+.test-dist/

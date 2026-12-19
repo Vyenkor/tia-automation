@@ -6,8 +6,16 @@ VS Code 扩展：通过 TIA Portal Openness（V21）与西门子博途项目进�
 
 - **活动栏 TIA 资源管理器**：活动栏 `TIA Portal` 图标打开侧边栏视图，按 PLC → 块组 → 块展示博途程序块与同步状态（已同步 / 本地已修改 / 远程已修改 / 未拉取 / 不可导出）；点击块打开本地文件，未拉取时按需导出。
 - **启动自动激活**：打开 VS Code 后扩展自动激活（`onStartupFinished`），状态栏与活动栏图标自动显示；不会自动连接博途。
-- **状态栏一键连接**：点击底部 `TIA: 未连接`（或连接失败）→ 首次选择 `.ap21` 项目 → 以无界面模式自动启动博途并打开项目、读取程序块列表填充资源树。
+- **状态栏一键连接**：点击底部 `TIA: 未连接`（或连接失败）→ 通过 TIA Openness 附加到正在运行的博途并读取当前已打开项目的程序块列表（无需选择文件；请先在博途中打开项目）。
 - **快捷菜单**：已连接时点击状态栏可拉取 / 推送 / 同步并编译 / 切换 PLC / 断开；资源树标题栏提供连接 / 拉取 / 推送 / 同步并编译 / 切换 PLC / 刷新 / 断开按钮，树节点提供右键菜单。
+- **浏览块（只读查看）**：
+  - TIA 资源树块节点右键「浏览块」：通过桥接实时单块导出到内存并渲染，不写入工作区文件，未拉取的块也能看。
+  - **梯形图（LAD）**：按 SimaticML 逻辑连接自动布局，绘制电源轨、常开/常闭触点、线圈、置位/复位、并联分支（`O` 框）、调用框/功能框及引脚，支持缩放与拖拽平移；未特判的指令以通用功能框显示。
+  - **DB 块**：TIA 风格接口/声明表（Input / Output / InOut / Static / Temp / Constant 分区，含数据类型、起始值、保持性、注释，嵌套结构缩进显示）。
+  - **SCL 块**：只读语法高亮源码。
+  - 工作区 `blocks/` 下的 `.xml` / `.scl` / `.db` 文件：资源管理器右键或编辑器标题栏「浏览块」离线预览，保存后自动刷新；断开连接后远程预览保留并提示内容可能过期。
+  - 浏览入口统一复用编辑器旁侧的一个预览面板；FBD / GRAPH / STL / UDT 等暂不做图形化，可导出时回退显示只读原文。
+- **校验与 agent 编写**：命令「TIA: 校验块」（`blocks/**/*.xml` 编辑器标题按钮与命令面板）校验结构、连线、引脚与 UId，结果写入「问题」面板；保存 `.xml` 时自动校验；推送前对 `.xml` 自动校验，有错的文件拒绝推送并报告原因。梯形图 / DB 的 SimaticML 格式说明与可复制示例见 [`docs/simaticml-format.md`](docs/simaticml-format.md) 与 `docs/examples/`。
 - **双向同步**：
   - 拉取：按 TIA 组结构导出到工作区 `blocks/<组路径>/<块名>`；SCL 块为可编辑 `.scl`，其余块为 SimaticML `.xml`。
   - 推送：只推送新增/修改的 `.scl` / `.xml`；绝不因工作区文件消失而删除 TIA 中的块；TIA 侧被改动或本地有未推送修改时拒绝覆盖并提示。
@@ -36,6 +44,7 @@ VS Code 扩展：通过 TIA Portal Openness（V21）与西门子博途项目进�
 ## 前置条件
 
 - Windows 上已安装 TIA Portal V21，当前账户属于 `Siemens TIA Openness` 组。
+- 连接前需在 TIA Portal 中打开项目（插件通过 Openness 附加到已运行的博途，不会关闭你的项目）。
 - 开发构建需要 .NET 8 SDK（用于编译 `bridge/`）和 Node.js。
 
 ## 开发
@@ -44,6 +53,7 @@ VS Code 扩展：通过 TIA Portal Openness（V21）与西门子博途项目进�
 npm install
 npm run build      # 构建 C# 桥接（复制到 bin/）并用 esbuild 打包扩展
 npm run typecheck  # TypeScript 类型检查
+npm test           # 运行 node:test 单元测试（解析 / 布局 / DB 表 / 预览文档）
 npm run watch      # 仅监听并重新打包扩展
 ```
 
@@ -58,10 +68,13 @@ TIA Portal 安装路径默认 `D:\TIAV21\Portal V21`，可在设置 `tiaAutomati
 - `resources/`：活动栏图标等资源
 - `syntaxes/`、`snippets/`：TIA 编程语言语法与代码片段
 - `docs/DECISIONS.md`：设计决策记录
+- `docs/simaticml-format.md`、`docs/examples/`：SimaticML 块 XML 格式说明与 agent 可复制的最小示例
+- `test/`：`node:test` 单元测试与最小 SimaticML 测试样例
 
 ## 范围与限制
 
 - 仅支持 TIA Portal V21；仅离线编程 + 编译，不含下载到 PLC、在线连接、PLCSIM。
+- 块浏览为只读，不做图形化编辑；首版图形化仅覆盖 LAD，DB 为接口表、SCL 为高亮源码，FBD / GRAPH / STL / UDT 回退显示原文。
 - 同步范围是所选 PLC 的块（含组结构）；不自动删除 TIA 中的块。
 - 非 SCL 块（LAD/FBD/DB 等）只有在 TIA 中处于一致状态时才能导出；若拉取时提示块不一致，请先执行编译（或点击提示中的「编译后重新拉取」）。
 
