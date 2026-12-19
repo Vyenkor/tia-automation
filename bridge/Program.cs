@@ -160,7 +160,7 @@ namespace TiaAutomation.Bridge
                 case "selectPlc":
                     return session.SelectPlc(GetString(parameters, "plcName"));
                 case "exportBlocks":
-                    return session.ExportBlocks();
+                    return session.ExportBlocks(GetOptionalString(parameters, "name"), GetStringList(parameters, "groupPath"));
                 case "listBlocks":
                     return session.ListBlocks();
                 case "push":
@@ -190,6 +190,38 @@ namespace TiaAutomation.Bridge
             }
 
             return Convert.ToBoolean(dict[key]);
+        }
+
+        private static string GetOptionalString(Dictionary<string, object> dict, string key)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null)
+            {
+                return null;
+            }
+
+            return dict[key].ToString();
+        }
+
+        private static List<string> GetStringList(Dictionary<string, object> dict, string key)
+        {
+            var result = new List<string>();
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null || dict[key] is string)
+            {
+                return result;
+            }
+
+            if (dict[key] is System.Collections.IEnumerable raw)
+            {
+                foreach (var item in raw)
+                {
+                    if (item != null)
+                    {
+                        result.Add(item.ToString());
+                    }
+                }
+            }
+
+            return result;
         }
 
         private static List<Dictionary<string, object>> GetList(Dictionary<string, object> dict, string key)

@@ -108,7 +108,7 @@ namespace TiaAutomation.Bridge
             return new Dictionary<string, object> { { "selectedPlc", _plc.Name } };
         }
 
-        public Dictionary<string, object> ExportBlocks()
+        public Dictionary<string, object> ExportBlocks(string filterName = null, List<string> filterGroupPath = null)
         {
             RequireConnected();
 
@@ -116,7 +116,7 @@ namespace TiaAutomation.Bridge
             var tempDir = CreateTempDir();
             try
             {
-                WalkBlocks(_plc.BlockGroup, new List<string>(), blocks, tempDir);
+                WalkBlocks(_plc.BlockGroup, new List<string>(), blocks, tempDir, filterName, filterGroupPath ?? new List<string>());
             }
             finally
             {
@@ -147,12 +147,16 @@ namespace TiaAutomation.Bridge
         {
             foreach (PlcBlock block in group.Blocks)
             {
+                var consistent = true;
+                try { consistent = block.IsConsistent; } catch { }
+
                 output.Add(new Dictionary<string, object>
                 {
                     { "name", block.Name },
                     { "groupPath", new List<string>(groupPath) },
                     { "language", block.ProgrammingLanguage.ToString() },
-                    { "modifiedDate", block.ModifiedDate.ToString("o") }
+                    { "modifiedDate", block.ModifiedDate.ToString("o") },
+                    { "consistent", consistent }
                 });
             }
 
@@ -296,10 +300,15 @@ namespace TiaAutomation.Bridge
             return response;
         }
 
-        private void WalkBlocks(PlcBlockGroup group, List<string> groupPath, List<Dictionary<string, object>> output, string tempDir)
+        private void WalkBlocks(PlcBlockGroup group, List<string> groupPath, List<Dictionary<string, object>> output, string tempDir, string filterName, List<string> filterGroupPath)
         {
             foreach (PlcBlock block in group.Blocks)
             {
+                if (filterName != null && (block.Name != filterName || !PathEquals(groupPath, filterGroupPath)))
+                {
+                    continue;
+                }
+
                 var entry = new Dictionary<string, object>
                 {
                     { "name", block.Name },
@@ -353,8 +362,26 @@ namespace TiaAutomation.Bridge
             foreach (PlcBlockUserGroup subGroup in group.Groups)
             {
                 var path = new List<string>(groupPath) { subGroup.Name };
-                WalkBlocks(subGroup, path, output, tempDir);
+                WalkBlocks(subGroup, path, output, tempDir, filterName, filterGroupPath);
             }
+        }
+
+        private static bool PathEquals(List<string> left, List<string> right)
+        {
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < left.Count; i++)
+            {
+                if (!string.Equals(left[i], right[i], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private string GenerateSclSource(PlcBlock block, string tempDir)

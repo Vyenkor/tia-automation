@@ -3,8 +3,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { BridgeClient } from './bridge';
 import { CompileResult, applyCompileResult } from './diagnostics';
-import { readManifest, writeManifest } from './manifest';
-import { pullBlocks, pushBlocks } from './sync';
+import { blockKey, blockRelPath, readManifest, writeManifest } from './manifest';
+import { ListBlocksResponse, RemoteMeta, exportSingleBlock, pullBlocks, pushBlocks } from './sync';
+import { BlockElement, TiaTreeProvider } from './tree';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -22,11 +23,17 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('TIA Automation');
   const diagnostics = vscode.languages.createDiagnosticCollection('tiaAutomation');
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  const treeProvider = new TiaTreeProvider();
+  const treeView = vscode.window.createTreeView('tiaAutomation.explorer', {
+    treeDataProvider: treeProvider,
+    showCollapseAll: true,
+  });
 
   let state: ConnectionState = 'disconnected';
   let selectedPlc = '';
   let availablePlcs: string[] = [];
   let currentProjectPath = '';
+  let remoteBlocks: RemoteMeta[] = [];
   let lastError = '';
   let bridge: BridgeClient | undefined;
 
@@ -57,6 +64,7 @@ export function activate(context: vscode.ExtensionContext): void {
         break;
     }
     statusBar.show();
+    void vscode.commands.executeCommand('setContext', 'tiaAutomation.state', state);
   };
 
   const getBridge = (): BridgeClient => {
@@ -70,11 +78,40 @@ export function activate(context: vscode.ExtensionContext): void {
           lastError = message;
           selectedPlc = '';
           availablePlcs = [];
+          remoteBlocks = [];
           updateStatusBar();
+          updateTree();
         }
       });
     }
     return bridge;
+  };
+
+  const updateTree = (): void => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (state === 'connected' && root) {
+      treeProvider.setData(selectedPlc, remoteBlocks, readManifest(root), root);
+    } else {
+      treeProvider.setDisconnected();
+    }
+  };
+
+  const refreshRemoteBlocks = async (): Promise<void> => {
+    const response = await getBridge().request<ListBlocksResponse>('listBlocks');
+    remoteBlocks = response.blocks;
+    if (response.plc) {
+      selectedPlc = response.plc;
+    }
+    log(`[tree] 已读取 ${remoteBlocks.length} 个程序块`);
+    updateTree();
+  };
+
+  const safeRefreshRemoteBlocks = async (): Promise<void> => {
+    try {
+      await refreshRemoteBlocks();
+    } catch (error) {
+      log(`[tree] 刷新失败: ${formatError(error)}`);
+    }
   };
 
   const requireWorkspace = (): string | undefined => {
@@ -138,15 +175,26 @@ export function activate(context: vscode.ExtensionContext): void {
       manifest.plc = selectedPlc;
       writeManifest(root, manifest);
 
+      const listResponse = await getBridge().request<ListBlocksResponse>('listBlocks');
+      remoteBlocks = listResponse.blocks;
+      if (listResponse.plc) {
+        selectedPlc = listResponse.plc;
+      }
+
       state = 'connected';
       updateStatusBar();
+      updateTree();
       output.show(true);
-      log(`[connect] 已连接项目: ${projectPath}，PLC: ${selectedPlc}`);
-      vscode.window.showInformationMessage(`已连接 TIA 项目，PLC: ${selectedPlc}`);
+      log(`[connect] 已连接项目: ${projectPath}，PLC: ${selectedPlc}，已读取 ${remoteBlocks.length} 个程序块`);
+      vscode.window.showInformationMessage(
+        `已连接 TIA 项目，PLC: ${selectedPlc}（${remoteBlocks.length} 个程序块）`
+      );
     } catch (error) {
       state = 'error';
       lastError = formatError(error);
+      remoteBlocks = [];
       updateStatusBar();
+      updateTree();
       log(`[connect] 失败: ${lastError}`);
       vscode.window.showErrorMessage(`连接 TIA 项目失败: ${lastError}`);
     }
@@ -167,9 +215,11 @@ export function activate(context: vscode.ExtensionContext): void {
     state = 'disconnected';
     selectedPlc = '';
     availablePlcs = [];
+    remoteBlocks = [];
     lastError = '';
     diagnostics.clear();
     updateStatusBar();
+    updateTree();
     log('[disconnect] 已断开连接');
   };
 
@@ -199,6 +249,7 @@ export function activate(context: vscode.ExtensionContext): void {
         manifest.blocks = {};
         writeManifest(root, manifest);
       }
+      await refreshRemoteBlocks();
       vscode.window.showInformationMessage(`已切换到 PLC: ${selectedPlc}`);
     } catch (error) {
       vscode.window.showErrorMessage(`切换 PLC 失败: ${formatError(error)}`);
@@ -223,6 +274,7 @@ export function activate(context: vscode.ExtensionContext): void {
       log(`[pull] ${message}`);
       summary.conflicts.forEach((item) => log(`[pull] 冲突: ${item}`));
       summary.skipped.forEach((item) => log(`[pull] 跳过: ${item}`));
+      updateTree();
 
       if (summary.skipped.length > 0) {
         void vscode.window
@@ -269,6 +321,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (summary.saveError) {
         log(`[push] 保存项目失败: ${summary.saveError}`);
       }
+      await safeRefreshRemoteBlocks();
 
       if (summary.conflicts.length > 0 || summary.failed.length > 0 || summary.saveError) {
         vscode.window.showWarningMessage(`${message}（详情见输出面板）`);
@@ -301,6 +354,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (result.saveError) {
         log(`[compile] 保存项目失败: ${result.saveError}`);
       }
+      await safeRefreshRemoteBlocks();
 
       if (result.errorCount > 0 || /error/i.test(result.state)) {
         vscode.window.showErrorMessage(message);
@@ -314,6 +368,114 @@ export function activate(context: vscode.ExtensionContext): void {
       log(`[compile] 失败: ${formatError(error)}`);
       vscode.window.showErrorMessage(`编译失败: ${formatError(error)}`);
       return false;
+    }
+  };
+
+  const openLocalFile = async (abs: string): Promise<void> => {
+    await vscode.window.showTextDocument(vscode.Uri.file(abs), { preview: false });
+  };
+
+  const exportBlockAndUpdate = async (
+    meta: RemoteMeta,
+    openAfterExport: boolean,
+    allowCompileRetry: boolean
+  ): Promise<boolean> => {
+    const root = requireWorkspace();
+    if (!root || !requireConnected()) {
+      return false;
+    }
+    try {
+      output.show(true);
+      const manifest = readManifest(root);
+      const outcome = await exportSingleBlock(
+        getBridge(),
+        root,
+        manifest,
+        meta.name,
+        meta.groupPath,
+        log
+      );
+      if (outcome.status === 'conflict') {
+        vscode.window.showWarningMessage(outcome.message);
+        return false;
+      }
+      if (outcome.status === 'error') {
+        log(`[pull] 拉取块失败 ${meta.name}: ${outcome.message}`);
+        if (allowCompileRetry) {
+          const choice = await vscode.window.showErrorMessage(
+            `拉取块 ${meta.name} 失败: ${outcome.message}`,
+            '编译后重试'
+          );
+          if (choice === '编译后重试') {
+            const compiled = await compile();
+            if (compiled && state === 'connected') {
+              return exportBlockAndUpdate(meta, openAfterExport, false);
+            }
+          }
+        } else {
+          vscode.window.showErrorMessage(`拉取块 ${meta.name} 失败: ${outcome.message}`);
+        }
+        return false;
+      }
+
+      updateTree();
+      if (openAfterExport && outcome.abs) {
+        await openLocalFile(outcome.abs);
+      }
+      return true;
+    } catch (error) {
+      log(`[pull] 拉取块失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`拉取块失败: ${formatError(error)}`);
+      return false;
+    }
+  };
+
+  const openBlock = async (element?: BlockElement): Promise<void> => {
+    if (!element || element.type !== 'block') {
+      return;
+    }
+    const root = requireWorkspace();
+    if (!root || !requireConnected()) {
+      return;
+    }
+    const meta = element.meta;
+    const manifest = readManifest(root);
+    const entryKey = blockKey(meta.groupPath, meta.name);
+    const entry = Object.values(manifest.blocks).find(
+      (item) => blockKey(item.groupPath, item.name) === entryKey
+    );
+    const expectedKind = meta.language.toUpperCase() === 'SCL' ? 'scl' : 'xml';
+    const rel = entry
+      ? blockRelPath(entry.groupPath, entry.name, entry.kind)
+      : blockRelPath(meta.groupPath, meta.name, expectedKind);
+    const abs = path.join(root, ...rel.split('/'));
+    if (fs.existsSync(abs)) {
+      await openLocalFile(abs);
+      return;
+    }
+    await exportBlockAndUpdate(meta, true, true);
+  };
+
+  const pullBlock = async (element?: BlockElement): Promise<void> => {
+    if (!element || element.type !== 'block') {
+      return;
+    }
+    if (await exportBlockAndUpdate(element.meta, false, true)) {
+      vscode.window.showInformationMessage(`已拉取块: ${element.meta.name}`);
+    }
+  };
+
+  const refreshTree = async (): Promise<void> => {
+    if (state !== 'connected') {
+      updateTree();
+      return;
+    }
+    try {
+      output.show(true);
+      await refreshRemoteBlocks();
+    } catch (error) {
+      log(`[tree] 刷新失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`刷新资源树失败: ${formatError(error)}`);
     }
   };
 
@@ -368,6 +530,7 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar,
     output,
     diagnostics,
+    treeView,
     vscode.commands.registerCommand('tia-automation.statusBarClick', statusBarClick),
     vscode.commands.registerCommand('tia-automation.connect', connect),
     vscode.commands.registerCommand('tia-automation.disconnect', disconnect),
@@ -376,6 +539,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('tia-automation.push', push),
     vscode.commands.registerCommand('tia-automation.compile', compile),
     vscode.commands.registerCommand('tia-automation.syncAndCompile', syncAndCompile),
+    vscode.commands.registerCommand('tia-automation.refreshTree', refreshTree),
+    vscode.commands.registerCommand('tia-automation.openBlock', openBlock),
+    vscode.commands.registerCommand('tia-automation.pullBlock', pullBlock),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('tiaAutomation.tiaPortalLocation') && state === 'disconnected') {
         bridge?.stop();

@@ -25,7 +25,13 @@ export interface RemoteMeta {
   groupPath: string[];
   language: string;
   modifiedDate: string;
+  consistent?: boolean;
 }
+
+export type SingleExportOutcome =
+  | { status: 'written'; rel: string; abs: string; kind: 'scl' | 'xml' }
+  | { status: 'conflict'; message: string }
+  | { status: 'error'; message: string };
 
 export interface PushItemResult {
   name: string;
@@ -55,7 +61,7 @@ interface ExportBlocksResponse {
   blocks: RemoteBlock[];
 }
 
-interface ListBlocksResponse {
+export interface ListBlocksResponse {
   plc: string;
   blocks: RemoteMeta[];
 }
@@ -236,6 +242,54 @@ export async function pushBlocks(
 
   writeManifest(root, manifest);
   return summary;
+}
+
+export async function exportSingleBlock(
+  bridge: BridgeClient,
+  root: string,
+  manifest: Manifest,
+  name: string,
+  groupPath: string[],
+  log: (line: string) => void
+): Promise<SingleExportOutcome> {
+  const response = await bridge.request<ExportBlocksResponse>('exportBlocks', { name, groupPath });
+  manifest.plc = response.plc;
+  const block = response.blocks.find((b) => b.name === name && sameGroupPath(b.groupPath, groupPath));
+  if (!block) {
+    return { status: 'error', message: '在 TIA 中未找到该块' };
+  }
+  if (block.kind === 'error') {
+    return { status: 'error', message: block.error ?? '导出失败' };
+  }
+
+  const rel = blockRelPath(block.groupPath, block.name, block.kind);
+  const content = block.content ?? '';
+  const bytes = Buffer.from(content, 'utf8');
+  const newHash = sha256(bytes);
+  const abs = path.join(root, ...rel.split('/'));
+  const entry = manifest.blocks[rel];
+
+  if (fs.existsSync(abs)) {
+    const localHash = sha256(fs.readFileSync(abs));
+    if (localHash !== newHash) {
+      const localModified = !entry || localHash !== entry.hash;
+      if (localModified) {
+        log(`[pull] 拒绝覆盖本地已修改文件: ${rel}`);
+        return { status: 'conflict', message: `本地文件已修改，已取消覆盖: ${rel}` };
+      }
+    }
+  }
+
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, bytes);
+  manifest.blocks[rel] = toEntry(block, newHash);
+  writeManifest(root, manifest);
+  log(`[pull] 已拉取块: ${rel}`);
+  return { status: 'written', rel, abs, kind: block.kind };
+}
+
+function sameGroupPath(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((segment, index) => segment === right[index]);
 }
 
 function toEntry(block: RemoteBlock, hash: string): ManifestEntry {

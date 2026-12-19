@@ -14,8 +14,44 @@
     "Other"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tiaAutomation",
+          "title": "TIA Portal",
+          "icon": "resources/tia-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "tiaAutomation": [
+        {
+          "id": "tiaAutomation.explorer",
+          "name": "TIA 资源管理器"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "tiaAutomation.explorer",
+        "contents": "尚未连接 TIA 项目。\n[连接 TIA 项目](command:tia-automation.connect)",
+        "when": "tiaAutomation.state == 'disconnected'"
+      },
+      {
+        "view": "tiaAutomation.explorer",
+        "contents": "正在连接 TIA Portal 并读取程序…",
+        "when": "tiaAutomation.state == 'connecting'"
+      },
+      {
+        "view": "tiaAutomation.explorer",
+        "contents": "连接失败，请查看通知或「输出 → TIA Automation」面板。\n[重试连接](command:tia-automation.connect)",
+        "when": "tiaAutomation.state == 'error'"
+      }
+    ],
     "commands": [
       {
         "command": "tia-automation.hello",
@@ -27,33 +63,131 @@
       },
       {
         "command": "tia-automation.connect",
-        "title": "TIA Automation: 连接项目"
+        "title": "TIA Automation: 连接项目",
+        "icon": "$(plug)"
       },
       {
         "command": "tia-automation.disconnect",
-        "title": "TIA Automation: 断开连接"
+        "title": "TIA Automation: 断开连接",
+        "icon": "$(debug-disconnect)"
       },
       {
         "command": "tia-automation.selectPlc",
-        "title": "TIA Automation: 切换 PLC"
+        "title": "TIA Automation: 切换 PLC",
+        "icon": "$(list-flat)"
       },
       {
         "command": "tia-automation.pull",
-        "title": "TIA Automation: 拉取（博途 → 工作区）"
+        "title": "TIA Automation: 拉取（博途 → 工作区）",
+        "icon": "$(cloud-download)"
       },
       {
         "command": "tia-automation.push",
-        "title": "TIA Automation: 推送（工作区 → 博途）"
+        "title": "TIA Automation: 推送（工作区 → 博途）",
+        "icon": "$(cloud-upload)"
       },
       {
         "command": "tia-automation.compile",
-        "title": "TIA Automation: 编译 PLC"
+        "title": "TIA Automation: 编译 PLC",
+        "icon": "$(check)"
       },
       {
         "command": "tia-automation.syncAndCompile",
-        "title": "TIA Automation: 同步并编译"
+        "title": "TIA Automation: 同步并编译",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "tia-automation.refreshTree",
+        "title": "TIA Automation: 刷新资源树",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tia-automation.openBlock",
+        "title": "TIA Automation: 打开块",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "tia-automation.pullBlock",
+        "title": "TIA Automation: 拉取此块",
+        "icon": "$(cloud-download)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "tia-automation.openBlock",
+          "when": "false"
+        },
+        {
+          "command": "tia-automation.pullBlock",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "tia-automation.connect",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state != 'connected' && tiaAutomation.state != 'connecting'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tia-automation.pull",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tia-automation.push",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "tia-automation.syncAndCompile",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@4"
+        },
+        {
+          "command": "tia-automation.selectPlc",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@5"
+        },
+        {
+          "command": "tia-automation.refreshTree",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@6"
+        },
+        {
+          "command": "tia-automation.disconnect",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@7"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tia-automation.openBlock",
+          "when": "view == tiaAutomation.explorer && viewItem == tiaBlock",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tia-automation.pullBlock",
+          "when": "view == tiaAutomation.explorer && viewItem == tiaBlock",
+          "group": "2_pull@1"
+        },
+        {
+          "command": "tia-automation.pull",
+          "when": "view == tiaAutomation.explorer && (viewItem == tiaGroup || viewItem == tiaPlc)",
+          "group": "3_sync@1"
+        },
+        {
+          "command": "tia-automation.push",
+          "when": "view == tiaAutomation.explorer && (viewItem == tiaGroup || viewItem == tiaPlc)",
+          "group": "3_sync@2"
+        },
+        {
+          "command": "tia-automation.refreshTree",
+          "when": "view == tiaAutomation.explorer && (viewItem == tiaBlock || viewItem == tiaGroup || viewItem == tiaPlc)",
+          "group": "9_refresh@1"
+        }
+      ]
+    },
     "languages": [
       {
         "id": "tia-automation-scl",
