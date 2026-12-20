@@ -1,8 +1,8 @@
 {
   "name": "tia-automation",
   "displayName": "tiaAutomation",
-  "description": "此为测试版插件待补充",
-  "version": "0.1.0",
+  "description": "通过 TIA Portal Openness（V21）对接博途工程：工程对象树、导入前检查与审批、离线分析与校验",
+  "version": "0.7.0",
   "publisher": "WeixiQi",
   "author": "Weixi Qi",
   "license": "MIT",
@@ -129,6 +129,76 @@
         "command": "tia-automation.validateBlock",
         "title": "TIA Automation: 校验块",
         "icon": "$(checklist)"
+      },
+      {
+        "command": "tia-automation.configureFileIcons",
+        "title": "TIA Automation: 配置块文件图标"
+      },
+      {
+        "command": "tia-automation.openNetworkView",
+        "title": "TIA Automation: 打开设备和网络视图"
+      },
+      {
+        "command": "tia-automation.refreshNetworkFromTia",
+        "title": "TIA Automation: 同步网络组态（博途 → 工作区）",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tia-automation.applyNetworkConfig",
+        "title": "TIA Automation: 立即同步网络组态到博途",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "tia-automation.allowOpennessAccess",
+        "title": "TIA Automation: 允许 Openness 访问（加入白名单）"
+      },
+      {
+        "command": "tia-automation.preflight",
+        "title": "TIA Automation: 导入前检查（预检）"
+      },
+      {
+        "command": "tia-automation.previewPush",
+        "title": "TIA Automation: 推送预览（不写入）"
+      },
+      {
+        "command": "tia-automation.validateWorkspace",
+        "title": "TIA Automation: 校验工作区块（离线）"
+      },
+      {
+        "command": "tia-automation.offlineAnalysis",
+        "title": "TIA Automation: 离线分析"
+      },
+      {
+        "command": "tia-automation.showStateMachines",
+        "title": "TIA Automation: 查看 SCL 状态机"
+      },
+      {
+        "command": "tia-automation.dbLayout",
+        "title": "TIA Automation: 计算 DB 偏移表"
+      },
+      {
+        "command": "tia-automation.ladExpression",
+        "title": "TIA Automation: 查看 LAD 逻辑表达式"
+      },
+      {
+        "command": "tia-automation.compareBlocks",
+        "title": "TIA Automation: 比较块差异"
+      },
+      {
+        "command": "tia-automation.exportIoList",
+        "title": "TIA Automation: 导出 IO 对账表"
+      },
+      {
+        "command": "tia-automation.auditLog",
+        "title": "TIA Automation: 查看/校验审计日志"
+      },
+      {
+        "command": "tia-automation.settleUnsettled",
+        "title": "TIA Automation: 核对未确认写入"
+      },
+      {
+        "command": "tia-automation.extractLibrary",
+        "title": "TIA Automation: 提取组件库包"
       }
     ],
     "menus": {
@@ -185,6 +255,11 @@
           "command": "tia-automation.disconnect",
           "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
           "group": "navigation@7"
+        },
+        {
+          "command": "tia-automation.preflight",
+          "when": "view == tiaAutomation.explorer && tiaAutomation.state == 'connected'",
+          "group": "navigation@8"
         }
       ],
       "view/item/context": [
@@ -222,20 +297,30 @@
       "explorer/context": [
         {
           "command": "tia-automation.browseBlockFile",
-          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db)",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db || resourceExtname == .s7dcl)",
           "group": "navigation@20"
         }
       ],
       "editor/title": [
         {
           "command": "tia-automation.browseBlockFile",
-          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db)",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .scl || resourceExtname == .db || resourceExtname == .s7dcl)",
           "group": "navigation@20"
         },
         {
           "command": "tia-automation.validateBlock",
           "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && resourceExtname == .xml",
           "group": "navigation@21"
+        },
+        {
+          "command": "tia-automation.ladExpression",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .xml || resourceExtname == .s7dcl)",
+          "group": "navigation@22"
+        },
+        {
+          "command": "tia-automation.dbLayout",
+          "when": "resourcePath =~ /(^|[\\\\/])blocks[\\\\/]/ && (resourceExtname == .db || resourceExtname == .xml)",
+          "group": "navigation@23"
         }
       ]
     },
@@ -328,6 +413,21 @@
           "type": "string",
           "default": "D:\\TIAV21\\Portal V21",
           "description": "TIA Portal V21 安装路径（Openness PublicAPI 所在目录的上级）"
+        },
+        "tiaAutomation.autoConfigureFileIcons": {
+          "type": "boolean",
+          "default": true,
+          "description": "检测到使用 Material Icon Theme 时，自动为 .s7dcl / .s7res / .scl / .db / .udt 写入文件图标关联"
+        },
+        "tiaAutomation.requirePushApproval": {
+          "type": "boolean",
+          "default": true,
+          "description": "推送（写入 TIA）前必须由人批准；关闭后仍执行预检、计划哈希、PLAN_STALE 复核、读回验证与审计链"
+        },
+        "tiaAutomation.semanticRules": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用离线语义规则：Temp 中的定时器/边沿实例、同一输出多线圈、主循环与循环中断共写、CASE 无出口状态"
         }
       }
     }
@@ -337,7 +437,8 @@
     "test": "node scripts/test.js",
     "build": "node esbuild.js && node scripts/build-bridge.js",
     "watch": "node esbuild.js --watch",
-    "vscode:prepublish": "npm run build"
+    "vscode:prepublish": "npm run build",
+    "openness:whitelist": "node scripts/whitelist-openness.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

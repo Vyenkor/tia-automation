@@ -45,6 +45,7 @@ export interface LadPart extends SourceLine {
   instance?: string;
   callInfo?: LadCallInfo;
   templateValues: Record<string, string>;
+  comment?: string;
 }
 
 export interface LadPinRef extends SourceLine {
@@ -65,6 +66,10 @@ export interface LadNetwork extends SourceLine {
   title: string;
   comment: string;
   empty: boolean;
+  /** Non-LAD network body (SCL/STL/FBD source in SD documents) shown as text. */
+  code?: string;
+  /** Programming language of this network (e.g. LAD, FBD, SCL, STL). */
+  language?: string;
   accesses: LadAccess[];
   parts: LadPart[];
   wires: LadWire[];

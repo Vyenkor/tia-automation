@@ -118,13 +118,15 @@
 | Name | 说明 | 引脚（NameCon 的 Name） |
 |---|---|---|
 | `Contact` | 常开触点；`<Negated Name="operand" />` 为常闭 | `in`、`out`、`operand` |
-| `Coil` / `SCoil` / `RCoil` / `ResetIECTimerCoil` | 线圈 / 置位 / 复位 | `in`、`operand` |
-| `O` | OR 功能框（用于并联分支汇合） | `in1`…`inN`（数量由 `TemplateValue Card` 给出）、`out` |
-| `Eq` / `Ne` / `Gt` / `Ge` / `Lt` / `Le` | 比较框 | `pre`（能流输入）、`in1`、`in2`、`out` |
-| `TON` / `TOF` / `TP` | 定时器框，`<Instance>` 为实例名 | `IN`（能流输入）、`PT`、`Q`（能流输出）、`ET` |
-| 其他指令 | 通用功能框（浏览时按引脚名通用绘制） | 由 NameCon 引用的引脚名决定 |
+| `PContact` / `NContact`（或 `Contact_P` / `Contact_N`） | 上升沿 / 下降沿触点，边沿存储位接 `bit` | `in`、`out`、`operand`、`bit` |
+| `Coil` / `SCoil` / `RCoil` / `PCoil` / `NCoil` / `ResetIECTimerCoil` | 线圈 / 置位 / 复位 / 边沿线圈 | `in`、`operand` |
+| `O` | 并联分支汇合（浏览时自动折叠为分支线与汇合点，不画成方框） | `in1`…`inN`（数量由 `TemplateValue Card` 给出）、`out` |
+| `Eq` / `Ne` / `Gt` / `Ge` / `Lt` / `Le` | 比较块（`==` / `<>` / `>` / `>=` / `<` / `<=`） | `pre`（能流输入）、`in1`、`in2`、`out` |
+| `Not` | 取反块（`NOT`） | `pre`（能流输入）、`out` |
+| `TON` / `TOF` / `TP` / `TONR` / `CTU` / `CTD` / `CTUD` | 定时器 / 计数器框，`<Instance>` 为实例名 | `IN`/`CU`/`CD`…（能流或条件输入）、`PT`/`PV`、`Q`/`QU`/`QD`（能流输出）、`ET`/`CV` |
+| 其他指令 | 通用功能框（常见指令按默认引脚绘制，未知指令兜底并在页尾列出） | 由 NameCon 引用的引脚名决定 |
 
-> 未列出的指令在浏览时一律画成带名称与引脚的通用功能框；能流引脚按常见命名（`in`/`inN`/`pre`/`en`/`enN` 为输入，`out`/`Q`/`eno` 为输出）与接线情况推断。
+> 未列出的指令在浏览时一律画成带名称与引脚的通用功能框；未连接的功能框引脚显示 `×`，操作数无法解析显示 `?`，单端 `OpenCon`/`Openbranch` 能流引脚画悬空端。
 
 **Call（块调用）**
 
@@ -172,7 +174,7 @@
 接线规则：
 
 1. **电源轨 → 串联链 → 线圈 / 框能流输出**：例如 `Powerrail` 接第一个触点的 `in`，触点 `out` 接下一个触点的 `in`，最后接线圈的 `in`。
-2. **并联分支**：在同一个元件输出（或 `Powerrail`）的同一条 `Wire` 中列出多个 `NameCon ... Name="in"`（或框的多个能流输入引脚）；多个分支汇合使用 `O` 框（各分支输出接 `in1`/`in2`…，`out` 接下游）。
+2. **并联分支**：在同一个元件输出（或 `Powerrail`）的同一条 `Wire` 中列出多个 `NameCon ... Name="in"`（或框的多个能流输入引脚）；多个分支汇合使用 `O` 框（各分支输出接 `in1`/`in2`…，`out` 接下游），浏览时自动按分支线与汇合点绘制。
 3. **操作数绑定**：触点与线圈的 `operand` 必须通过 `IdentCon + NameCon` 绑定到一个 `Access`；框的输入操作数（如 `Eq.in1`、`TON.PT`、Call 的 Input 参数）同样用 `IdentCon + NameCon` 绑定。未连接的输出引脚可用 `OpenCon`。
 4. 每个 `Access` / 部件 / 导线使用不同的 `UId`；导线中引用的 `UId` 必须存在。
 5. 标签、实例名需在该 PLC 中真实存在（或使用本块的接口变量），否则推送到博途后编译会报错。
@@ -223,7 +225,7 @@ DB 块（`SW.Blocks.GlobalDB` / `SW.Blocks.InstanceDB`）不使用 `FlgNet`，�
 
 ## 5. 用 agent 编写与回写的最小流程
 
-1. 将 `docs/examples/lad-demo-fc.xml` 复制到工作区 `blocks/<组路径>/<块名>.xml`（例如 `blocks/Demos/MyLadFC.xml`），修改 `<Name>`、`<Number>`、`<Interface>` 与程序段。
+1. 将 `docs/examples/lad-demo-fc.xml` 复制到工作区 `blocks/<组路径>/<块名>.xml`（例如 `blocks/Demos/MyLadFC.xml`），修改 `<Name>`、`<Number>`、`<Interface>` 与程序段。从博途拉取的块按源格式落盘：SCL → `.scl`；LAD / FBD / STL → `.s7dcl` + `.s7res`（SIMATIC SD 文档）；GlobalDB → `.db`（`DATA_BLOCK` 源文本）；InstanceDB / GRAPH / 其他及回退 → SimaticML `.xml`。手工放入的 `.xml`、`.s7dcl`、`.db` 均兼容。
 2. 在 VS Code 中运行命令「TIA: 校验块」（或保存文件自动校验），根据「问题」面板修正错误。
 3. 右键文件选择「浏览块」离线查看渲染结果；连接博途后可在 TIA 资源树右键任意块「浏览块」查看实时导出。
 4. 执行「推送」：校验通过的 `.xml` 通过 `PlcBlockComposition.Import(..., ImportOptions.Override)` 导入博途；随后可「编译」在博途中验证。

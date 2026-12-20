@@ -4,23 +4,74 @@ VS Code 扩展：通过 TIA Portal Openness（V21）与西门子博途项目进�
 
 ## 功能
 
-- **活动栏 TIA 资源管理器**：活动栏 `TIA Portal` 图标打开侧边栏视图，按 PLC → 块组 → 块展示博途程序块与同步状态（已同步 / 本地已修改 / 远程已修改 / 未拉取 / 不可导出）；点击块打开本地文件，未拉取时按需导出。
+- **活动栏 TIA 资源管理器**：活动栏 `TIA Portal` 图标打开侧边栏视图，项目根节点下包含「设备和网络」与「PLC 程序块」（PLC → 块组 → 块，展示博途程序块与同步状态：已同步 / 本地已修改 / 远程已修改 / 未拉取 / 不可导出）；点击块打开本地文件，未拉取时按需导出。
+- **设备和网络**：项目树「设备和网络」节点提供「网络视图」「拓扑视图」「网络组态 (network.json)」入口：
+  - 网络视图只显示以太网/PROFINET 节点（隐藏 MPI/DP 等非以太网接口），设备标题使用博途网络视图名称（如 `PLC_1` / `HMI_1`），渲染子网、接口节点、IP / 子网掩码 / 网关 / PROFINET 设备名、IO 系统与 IO 连接器，并可在节点/接口/子网面板中直接编辑；新增子网可选择类型（Ethernet/PROFINET、PROFIBUS、MPI、PTP、AS-i）；设备卡片可选择操作模式 / IO 角色（无 / IO 控制器 / IO 设备），IO 设备可直接选择上层 IO 控制器（所属 IO 系统）；视图最下方提供「IO 传输区」区块，可修改传输区名称、类型、方向（IO设备传输 / IO控制器传输 / 双向传输）、两向传输长度及本地/伙伴起始地址。
+  - 拓扑视图按物理端口连接关系自上而下分层（以「从博途读取」时的连接为布局基线，编辑连线不移动设备与端口），端口固定显示在设备框底边，连线为正交折线并自动绕开设备卡片；单击空闲端口选中后再单击下一个空闲端口即可连接，双击连接线直接断开，支持拖拽平移。
+  - **实时同步**：从博途读取后生成工作区 `network/network.json`（含 `tiaDigest` 基线摘要与 `layout.levels` 拓扑层级）；在面板中的每次编辑或保存 `network.json` 都会立即读取博途当前组态、校验基线、计算差异并逐项写入 Openness（子网创建/改名/删除、节点挂接/断开、IP/掩码/网关/PROFINET 设备名、操作模式、IO 系统创建/删除与 IO 设备连接/断开、IO 传输区名称/类型/方向/长度/起始地址、端口拓扑连接/断开）、回读校验并 `Project.Save()`，无需手动点应用；失败项在面板提示原因并在下次编辑自动重试。面板与 `network.json` 双向同步，工具按钮「立即同步到博途」可手动重试；不创建设备或模块。
 - **启动自动激活**：打开 VS Code 后扩展自动激活（`onStartupFinished`），状态栏与活动栏图标自动显示；不会自动连接博途。
+- **Openness 访问白名单**：连接前会自动检查并把当前 `TiaAutomation.Bridge.exe` 注册到 TIA Portal Openness 防火墙白名单（按路径 + 修改时间 + SHA-256）；若 VS Code 未以管理员权限运行可执行命令「TIA Automation: 允许 Openness 访问（加入白名单）」（UAC 提权一次）或安装后运行 `npm run openness:whitelist`。桥接程序重建或升级后哈希/时间戳会变化，需要重新注册。
 - **状态栏一键连接**：点击底部 `TIA: 未连接`（或连接失败）→ 通过 TIA Openness 附加到正在运行的博途并读取当前已打开项目的程序块列表（无需选择文件；请先在博途中打开项目）。
 - **快捷菜单**：已连接时点击状态栏可拉取 / 推送 / 同步并编译 / 切换 PLC / 断开；资源树标题栏提供连接 / 拉取 / 推送 / 同步并编译 / 切换 PLC / 刷新 / 断开按钮，树节点提供右键菜单。
 - **浏览块（只读查看）**：
   - TIA 资源树块节点右键「浏览块」：通过桥接实时单块导出到内存并渲染，不写入工作区文件，未拉取的块也能看。
-  - **梯形图（LAD）**：按 SimaticML 逻辑连接自动布局，绘制电源轨、常开/常闭触点、线圈、置位/复位、并联分支（`O` 框）、调用框/功能框及引脚，支持缩放与拖拽平移；未特判的指令以通用功能框显示。
+  - **梯形图（LAD）**：借鉴 `asckye/automation-engineering-workbench` 的渲染方案，按 SimaticML 逻辑连接自动布局，绘制左右电源轨、常开/常闭/上升沿/下降沿触点、普通/置位/复位/取反/边沿线圈、比较块（`==` / `<>` / `>` / `>=` / `<` / `<=`）、取反块（`NOT`）、并联分支（`O` / `Or` / `Wire` / `Connector` 等布线元件自动折叠为分支线，汇合处画节点）、调用框/功能框（常见指令默认引脚、实例名、参数值、未连接 `×` / 未解析 `?` 标记）及操作数注释；未识别指令以通用功能框兜底并给出渲染说明。支持缩放（Ctrl+滚轮围绕指针）、适应宽度、重置、拖拽平移、折叠/展开程序段、跨程序段查找变量、点击元件高亮同名引用与相连网络、双击调用框打开被调用块，刷新后保留缩放与折叠状态。
   - **DB 块**：TIA 风格接口/声明表（Input / Output / InOut / Static / Temp / Constant 分区，含数据类型、起始值、保持性、注释，嵌套结构缩进显示）。
   - **SCL 块**：只读语法高亮源码。
-  - 工作区 `blocks/` 下的 `.xml` / `.scl` / `.db` 文件：资源管理器右键或编辑器标题栏「浏览块」离线预览，保存后自动刷新；断开连接后远程预览保留并提示内容可能过期。
+  - 工作区 `blocks/` 下的 `.xml` / `.s7dcl`（配套 `.s7res`）/ `.scl` / `.db` 文件：资源管理器右键或编辑器标题栏「浏览块」离线预览（`.s7dcl` 中的 LAD 网络渲染为梯形图、SCL/FBD/STL 网络显示源码，`.db` 数据块源文本渲染为接口表，`.xml` 按 SimaticML 解析），保存后自动刷新；断开连接后远程预览保留并提示内容可能过期。
   - 浏览入口统一复用编辑器旁侧的一个预览面板；FBD / GRAPH / STL / UDT 等暂不做图形化，可导出时回退显示只读原文。
 - **校验与 agent 编写**：命令「TIA: 校验块」（`blocks/**/*.xml` 编辑器标题按钮与命令面板）校验结构、连线、引脚与 UId，结果写入「问题」面板；保存 `.xml` 时自动校验；推送前对 `.xml` 自动校验，有错的文件拒绝推送并报告原因。梯形图 / DB 的 SimaticML 格式说明与可复制示例见 [`docs/simaticml-format.md`](docs/simaticml-format.md) 与 `docs/examples/`。
 - **双向同步**：
-  - 拉取：按 TIA 组结构导出到工作区 `blocks/<组路径>/<块名>`；SCL 块为可编辑 `.scl`，其余块为 SimaticML `.xml`。
-  - 推送：只推送新增/修改的 `.scl` / `.xml`；绝不因工作区文件消失而删除 TIA 中的块；TIA 侧被改动或本地有未推送修改时拒绝覆盖并提示。
+  - 拉取：按 TIA 组结构导出到工作区 `blocks/<组路径>/<块名>`，采用与 tia-viewer / tia-import 一致的源格式：SCL → `.scl`（`GenerateSource`）；LAD / FBD / STL → `.s7dcl` + `.s7res`（Openness `ExportAsDocuments` 原生 SD 文档）；GlobalDB → `.db`（`GenerateSource` 的 `DATA_BLOCK` 源文本）；InstanceDB / GRAPH / 其他及导出回退 → SimaticML `.xml`。清单记录 `kind`（`scl | db | sd | xml`）与 `language`；拉取/推送/单块导出时自动把旧版 `<块名>.lad.xml` / `.db.xml` 等双后缀重命名为 `.xml` 并更新清单（目标冲突时保留并报告）；当块的格式升级（如旧 `.xml` → `.s7dcl`）且旧文件未修改时自动替换，本地已修改则保护并报告冲突。
+  - 推送：`.s7dcl` + `.s7res` 成对通过 `ImportFromDocuments` 原生导回博途，`.db` / `.scl` 走外部源导入，`.xml` 走 `PlcBlockComposition.Import`；手工放入 `blocks/` 的 `.xml` 同样可推送。
+  - 图标：TIA 资源树按块语言显示不同图标；检测到 Material Icon Theme 时自动为其补充 `.s7dcl` / `.s7res` / `.scl` / `.db` / `.udt` 的文件图标关联（可在设置 `tiaAutomation.autoConfigureFileIcons` 关闭，或执行命令「TIA Automation: 配置块文件图标」）。
+  - 推送：只推送新增/修改的 `.scl` / `.db` / `.s7dcl`+`.s7res` / `.xml`；绝不因工作区文件消失而删除 TIA 中的块；TIA 侧被改动或本地有未推送修改时拒绝覆盖并提示。
 - **编译**：编译所选 PLC 的整个软件，消息进入 VS Code「问题」面板并在输出面板显示。
 - 示例命令 `TIA Automation: Hello`（`tia-automation.hello`）。
+
+## 工程对象树（连接后显示全部对象类别）
+
+连接 TIA 后，侧边栏「TIA 资源管理器」按类别显示当前 PLC 与项目级对象（列表只读取元数据，变量/表项在展开时按需读取）：
+
+- **程序块**：按块组展示 SCL / LAD / FBD / STL / GRAPH / DB 等块（保留同步状态与拉取/推送菜单）。
+- **变量表**：按组展示，展开显示变量名、地址、数据类型、注释与安全标记。
+- **监控表 / 强制表**：按组展示，展开显示行地址、监视/修改值或强制值。
+- **PLC 数据类型**：UDT / Struct 等数据类型（按组展示）。
+- **软件单元**：普通软件单元与安全单元，各自包含程序块、数据类型与变量表。
+- **工艺对象、报警文本列表**。
+- **安全程序 (Safety)**：标记出的安全程序块与安全软件单元。
+- **HMI**：经典 WinCC（HmiTarget）与 WinCC Unified（HmiSoftware），包含画面、HMI 变量表、报警、脚本、连接。
+- **库**：项目库与已打开的全局库，递归显示类型文件夹、主副本文件夹及其中的类型/主副本。
+- **设备和网络**：保留网络视图、拓扑视图、`network.json` 入口，并列出从博途读取的设备与子网。
+
+> 跨程序集的可选 API（WinCC / WinCC Unified / 库 / 软件单元 / 工艺对象）通过反射读取；某个 TIA 安装不提供对应对象时该类目显示为空，不影响其他类目。
+
+## 校验与导入保护（推送工作流）
+
+推送（工作区 → 博途）参考 Automation Engineering Workbench 的写入保护模式实现：
+
+1. **只读预检（preflight）**：检查 SimaticML 结构、`.s7dcl` 解析与 `.s7res` 配套、DB 重复成员、SCL 头部声明，并运行语义规则（`Temp` 中的定时器/边沿实例、同一输出多线圈、主循环与循环中断共写同一点、CASE 无出口状态）。可在命令面板执行「TIA Automation: 导入前检查（预检）」或「工作区离线检查」，结果同时写入「问题」面板与报告面板。
+2. **确定性计划与 planHash**：预检通过后生成推送计划（目标项目/PLC、每个块的新建/覆盖动作、内容哈希、TIA 目标状态），以规范 JSON + SHA-256 计算 `planHash`；相同输入得到相同哈希。
+3. **人工批准**：模态批准卡列出目标项目、`planHash`、每个待写入块的动作与哈希前缀；拒绝则不写入并记入审计日志。可在设置 `tiaAutomation.requirePushApproval` 关闭审批（预检、计划哈希、过期复核、读回与审计仍生效）。
+4. **批准后复核（PLAN_STALE）**：派发前重新读取 TIA 目标块元数据并重算本地文件内容哈希；TIA 侧修改时间/一致性/同名块状态或本地内容发生变化时返回 `PLAN_STALE` 并拒绝写入。
+5. **执行一次 + 读回验证**：导入并保存后重新读取块清单逐个核对（存在、一致），再更新本地清单；阶段结果（write / readback / save / compile）写入输出与审计日志。
+6. **结果未知不重放**：执行期间桥接中断/异常时记为结果未知并写入 `.tia-automation/unsettled.json`，命令「TIA Automation: 核对未确认写入」按内容哈希回读 TIA 中的目标块进行结算（applied / not-applied / 仍未知），绝不自动重试写入。
+7. **哈希链审计日志**：审批决定、开始、结束、结算记录追加到 `.tia-automation/audit/audit.jsonl`，每条包含 `index` 与上一条记录的 `previousHash`（规范 JSON 的 SHA-256）；命令「TIA Automation: 查看/校验审计日志」可校验链路并查看最近记录。
+
+## 离线分析（不需要连接 TIA，也不需要 TIA 安装）
+
+所有离线能力直接分析工作区 `blocks/` 下的 `.xml`、`.s7dcl`（+ `.s7res`）、`.scl`、`.db` 导出：
+
+- **离线分析命令**（命令面板「TIA Automation: 离线分析」）：块清单、调用者、被调用块、调用路径、不可达块、未解析调用、符号引用（带网络号/行号）、信号追踪（同网络 读→写 逐跳）、影响面（读者及逐级调用者）、未使用定义、只读未写、只写未读、SCL 状态机。
+- **SCL 状态机**（「TIA Automation: 查看 SCL 状态机」）：从 `CASE` 提取状态、转移与行号，标记无出口、无入口、未定义目标与未解析转移，并生成 Mermaid 状态图文本。
+- **语义诊断**：保存块文件时自动刷新，写入「问题」面板（规则：`temp-instance`、`multi-assign-coil`、`cross-ob-shared-write`、`case-no-exit`、`case-undefined-target`、`SCL001` 行宽、`SCL002` TODO 标记、`SCL003` 嵌套深度）。可在设置 `tiaAutomation.semanticRules` 关闭语义规则。
+- **DB 偏移表**（「TIA Automation: 计算 DB 偏移表」）：按标准访问布局计算全局 DB 成员（含 Struct / UDT / Array / String）的字节、位偏移与 S7 地址，显示在报告面板并导出 `.tia-automation/exports/<DB>.db-layout.csv` 与 `.xlsx`；优化访问 DB、64 位类型与未确认的填充规则会明确拒绝。
+- **LAD 逻辑表达式**（「TIA Automation: 查看 LAD 逻辑表达式」）：把 LAD 程序段还原为 `AND` / `OR` 布尔表达式与线圈赋值，并提示常量触点/线圈。
+- **块差异**（「TIA Automation: 比较块差异」）：比较两个块文件的接口成员、逐程序段逻辑表达式差异（图形块）或文本增删行（SCL/DB）。
+- **组件库包**（「TIA Automation: 提取组件库包」）：分析 FB/FC 及其可解析调用闭包的全局耦合，列出候选；选择后先显示 `packageHash` 与文件清单并请求批准，批准后把原始导出字节与清单打包为 `.tia-automation/library/<名称>.tia-library.zip` 并记入审计日志。
+- **IO 对账表**（连接 TIA 后「TIA Automation: 导出 IO 对账表」）：读取设备项 IO 地址范围与 PLC 变量表，输出 `io/io-list.xlsx`（IO 点表、地址冲突、有变量无硬件、有硬件无变量）、三份 CSV 及 `io-list.summary.json`，并在报告面板展示冲突与缺口。
+
+> 离线分析仅覆盖显式 SimaticML `CallInfo`/`Symbol` 与文本源中的显式调用和全局符号读写；HMI、外部客户端、间接/动态调用与未导出的块不在覆盖范围内，空结果不代表可安全删除。详细示例与限制见 [docs/simaticml-format.md](docs/simaticml-format.md)。
 
 ## 语言支持
 

@@ -18,6 +18,10 @@ test('LAD 预览文档包含标题、网络标题与 SVG', () => {
   assert.match(doc.html, /<svg class="lad-svg"/);
   assert.match(doc.html, /实时导出/);
   assert.match(doc.html, /data-zoom="in"/);
+  assert.match(doc.html, /data-fit="toggle"/);
+  assert.match(doc.html, /data-collapse="1"/);
+  assert.match(doc.html, /id="lad-search"/);
+  assert.match(doc.html, /class="network-body"/);
 });
 
 test('DB 预览文档渲染接口表并保留注释与起始值', () => {

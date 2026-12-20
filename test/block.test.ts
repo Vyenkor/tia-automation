@@ -104,7 +104,7 @@ test('检测 LAD 校验错误：缺少操作数、悬空引用、调用未声明
   assert.match(messages, /引脚 Unknown 未在 CallInfo\/Parameter 中声明/);
 });
 
-test('缺少电源轨与切换开关警告', () => {
+test('缺少电源轨与未知触点类型警告', () => {
   const xml = `<?xml version="1.0"?>
 <Document><SW.Blocks.FC ID="0">
   <AttributeList><Name>Bad2</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList>
@@ -115,7 +115,7 @@ test('缺少电源轨与切换开关警告', () => {
           <Parts>
             <Access Scope="GlobalVariable" UId="21"><Symbol><Component Name="A" /></Symbol></Access>
             <Access Scope="GlobalVariable" UId="22"><Symbol><Component Name="Q" /></Symbol></Access>
-            <Part Name="PContact" UId="23" />
+            <Part Name="FooContact" UId="23" />
             <Part Name="Coil" UId="24" />
           </Parts>
           <Wires>
@@ -132,5 +132,38 @@ test('缺少电源轨与切换开关警告', () => {
   const parsed = parseBlockXml(xml) as LadBlock;
   const messages = parsed.networks[0].diagnostics.map((item) => item.message).join('\n');
   assert.match(messages, /缺少电源轨/);
-  assert.match(messages, /未识别的触点类型 PContact/);
+  assert.match(messages, /未识别的触点类型 FooContact/);
+});
+
+test('标准边沿触点与 Openbranch 端点不再误告警', () => {
+  const xml = `<?xml version="1.0"?>
+<Document><SW.Blocks.FC ID="0">
+  <AttributeList><Name>Edge</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList>
+  <ObjectList>
+    <SW.Blocks.CompileUnit ID="1" CompositionName="CompileUnits">
+      <AttributeList><NetworkSource>
+        <FlgNet>
+          <Parts>
+            <Access Scope="GlobalVariable" UId="21"><Symbol><Component Name="A" /></Symbol></Access>
+            <Part Name="PContact" UId="22" />
+            <Part Name="NContact" UId="23" />
+          </Parts>
+          <Wires>
+            <Wire UId="24"><Powerrail /><NameCon UId="22" Name="in" /></Wire>
+            <Wire UId="25"><IdentCon UId="21" /><NameCon UId="22" Name="operand" /></Wire>
+            <Wire UId="26"><NameCon UId="22" Name="out" /><NameCon UId="23" Name="in" /></Wire>
+            <Wire UId="27"><IdentCon UId="21" /><NameCon UId="23" Name="operand" /></Wire>
+            <Wire UId="28"><NameCon UId="23" Name="out" /><Openbranch UId="29" /></Wire>
+          </Wires>
+        </FlgNet>
+      </NetworkSource></AttributeList>
+    </SW.Blocks.CompileUnit>
+  </ObjectList>
+</SW.Blocks.FC></Document>`;
+  const parsed = parseBlockXml(xml) as LadBlock;
+  const network = parsed.networks[0];
+  assert.equal(network.diagnostics.some((item) => /未识别/.test(item.message)), false);
+  assert.equal(network.parts[0].kind, 'contact');
+  assert.equal(network.parts[1].kind, 'contact');
+  assert.deepEqual(network.wires.at(-1)?.openConUids, ['29']);
 });

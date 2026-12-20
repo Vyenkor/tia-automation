@@ -1,11 +1,51 @@
+import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { BridgeClient } from './bridge';
 import { CompileResult, applyCompileResult } from './diagnostics';
-import { blockKey, blockRelPath, readManifest, writeManifest } from './manifest';
+import { appendAudit, readAudit, verifyAudit } from './audit';
+import { AnalysisFinding } from './analysis/semantic';
+import { analyzeWorkspace } from './analysis/semantic';
+import { buildDbLayout, DbLayoutResult } from './analysis/dbLayout';
+import { compareBlockFiles } from './analysis/diff';
+import { buildWorkspaceIndex } from './analysis/index';
+import { describeLadBlock, describeLadNetwork } from './analysis/ladText';
+import { ReportPanel } from './analysis/panel';
+import {
+  reportAudit,
+  reportBlockDiff,
+  reportDbLayout,
+  reportIoList,
+  reportLadText,
+  reportPreflight,
+  reportReferenceAnalysis,
+} from './analysis/reports';
+import { analyzeLibraryCandidates, buildLibraryPackage } from './analysis/library';
+import { buildIoList, HardwareRange, IoTag, toCsv } from './ioList';
+import { ProjectObjects } from './projectObjects';
+import { describePlanFile, PreflightResult, PushPlan, runPreflight } from './preflight';
+import { pushWithApproval, readUnsettled, settleUnsettled } from './pushWorkflow';
+import { parseBlockXml } from './simaticml/block';
+import { parseSdSource } from './simaticml/sd';
+import { buildZip, writeXlsx } from './xlsx';
+import { blockKey, blockRelPath, kindForBlock, parseBlockFileName, readManifest, writeManifest } from './manifest';
+import {
+  NetworkConfigFile,
+  NetworkEditAction,
+  NetworkSnapshot,
+  applyEditAction,
+  createConfigFromSnapshot,
+  diffNetworkConfig,
+  parseConfigText,
+  snapshotDigest,
+} from './network/config';
+import { NetworkPanel } from './network/panel';
 import {
   buildErrorDocument,
+  buildPreviewFromDbSource,
+  buildPreviewFromSd,
   buildPreviewFromSource,
   buildPreviewFromXml,
   PreviewDocument,
@@ -30,6 +70,113 @@ const DEFAULT_TIA_LOCATION = 'D:\\TIAV21\\Portal V21';
 
 let deactivateHook: (() => Promise<void>) | undefined;
 
+const OPENNESS_ALLOW_LIST_KEY =
+  'HKLM:\\SOFTWARE\\Siemens\\Automation\\Openness\\AllowList\\TiaAutomation.Bridge.exe';
+
+function quotePowerShellText(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function buildOpennessWhitelistScript(exePath: string): string {
+  return `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$root = ${quotePowerShellText(OPENNESS_ALLOW_LIST_KEY)}
+$pathValue = ${quotePowerShellText(exePath)}
+$item = Get-Item -LiteralPath $pathValue
+$dateValue = $item.LastWriteTimeUtc.ToString('yyyy/MM/dd HH:mm:ss.fff', [System.Globalization.CultureInfo]::InvariantCulture)
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$stream = [System.IO.File]::OpenRead($pathValue)
+try {
+  $hashValue = [Convert]::ToBase64String($sha.ComputeHash($stream))
+} finally {
+  $stream.Close()
+  $sha.Dispose()
+}
+if (-not (Test-Path $root)) {
+  New-Item -Path $root -Force | Out-Null
+}
+$entries = @(Get-ChildItem $root -ErrorAction SilentlyContinue)
+foreach ($entry in $entries) {
+  $props = Get-ItemProperty $entry.PSPath
+  if ($props.Path -eq $pathValue -and $props.DateModified -eq $dateValue -and $props.FileHash -eq $hashValue) {
+    Write-Output ('EXISTS ' + $pathValue)
+    exit 0
+  }
+}
+$max = -1
+foreach ($entry in $entries) {
+  $name = $entry.PSChildName
+  if ($name -eq 'Entry') {
+    if ($max -lt 0) { $max = 0 }
+  } elseif ($name -match '^Entry \\((\\d+)\\)$') {
+    $n = [int]$Matches[1]
+    if ($n -gt $max) { $max = $n }
+  }
+}
+$newName = 'Entry'
+if ($max -ge 0) {
+  $newName = 'Entry (' + ($max + 1) + ')'
+}
+$sub = Join-Path $root $newName
+New-Item -Path $sub -Force | Out-Null
+New-ItemProperty -Path $sub -Name Path -Value $pathValue -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $sub -Name DateModified -Value $dateValue -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $sub -Name FileHash -Value $hashValue -PropertyType String -Force | Out-Null
+Write-Output ('ADDED ' + $pathValue + ' -> ' + $newName)
+`;
+}
+
+function ensureOpennessWhitelist(exePath: string): { ok: boolean; message: string } {
+  if (!fs.existsSync(exePath)) {
+    return { ok: false, message: `文件不存在: ${exePath}` };
+  }
+  const encoded = Buffer.from(buildOpennessWhitelistScript(exePath), 'utf16le').toString('base64');
+  try {
+    const stdout = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { encoding: 'utf8', windowsHide: true, timeout: 15000 }
+    );
+    return { ok: true, message: (stdout || '').trim() };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function ensureOpennessWhitelistElevated(exePath: string): { ok: boolean; message: string } {
+  const initial = ensureOpennessWhitelist(exePath);
+  if (initial.ok) {
+    return initial;
+  }
+  const scriptPath = path.join(os.tmpdir(), `tia-automation-openness-${Date.now()}.ps1`);
+  try {
+    fs.writeFileSync(scriptPath, '\uFEFF' + buildOpennessWhitelistScript(exePath), 'utf8');
+    const startProcess = `Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',${quotePowerShellText(scriptPath)})`;
+    spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+        Buffer.from(startProcess, 'utf16le').toString('base64'),
+      ],
+      { windowsHide: true }
+    );
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    try {
+      fs.unlinkSync(scriptPath);
+    } catch {
+      // Ignore temp cleanup errors.
+    }
+  }
+  return ensureOpennessWhitelist(exePath);
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const hello = vscode.commands.registerCommand('tia-automation.hello', () => {
     vscode.window.showInformationMessage('Hello from tiaAutomation!');
@@ -39,7 +186,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('TIA Automation');
   const diagnostics = vscode.languages.createDiagnosticCollection('tiaAutomation');
   const blockDiagnostics = vscode.languages.createDiagnosticCollection('tiaAutomationBlock');
+  const analysisDiagnostics = vscode.languages.createDiagnosticCollection('tiaAutomationAnalysis');
   const previewPanel = new BlockPreviewPanel();
+  const networkPanel = new NetworkPanel();
+  const reportPanel = new ReportPanel();
   let localPreviewPath: string | undefined;
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   const treeProvider = new TiaTreeProvider();
@@ -55,6 +205,9 @@ export function activate(context: vscode.ExtensionContext): void {
   let remoteBlocks: RemoteMeta[] = [];
   let lastError = '';
   let bridge: BridgeClient | undefined;
+  let opennessWhitelistChecked = false;
+  let projectObjects: ProjectObjects | undefined;
+  let networkSnapshot: NetworkSnapshot | undefined;
 
   const log = (line: string) => output.appendLine(line);
   const formatError = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -91,6 +244,15 @@ export function activate(context: vscode.ExtensionContext): void {
       const config = vscode.workspace.getConfiguration('tiaAutomation');
       const tiaLocation = config.get<string>('tiaPortalLocation') || DEFAULT_TIA_LOCATION;
       const exePath = path.join(context.extensionPath, 'bin', 'TiaAutomation.Bridge.exe');
+      if (!opennessWhitelistChecked) {
+        opennessWhitelistChecked = true;
+        const result = ensureOpennessWhitelist(exePath);
+        log(
+          result.ok
+            ? `[openness] ${result.message}`
+            : `[openness] 未能自动写入 Openness 白名单（TIA 可能仍会弹出访问确认）: ${result.message}`
+        );
+      }
       bridge = new BridgeClient(exePath, tiaLocation, output, (message) => {
         if (state === 'connected' || state === 'connecting') {
           const wasConnected = state === 'connected';
@@ -110,23 +272,67 @@ export function activate(context: vscode.ExtensionContext): void {
     return bridge;
   };
 
+  treeProvider.setDetailLoader(async (request) => {
+    if (state !== 'connected') {
+      throw new Error('尚未连接 TIA 项目');
+    }
+    const response = await getBridge().request<{ rows?: Array<Record<string, unknown>> }>('getProjectObjectDetail', {
+      category: request.category,
+      name: request.name,
+      groupPath: request.groupPath,
+      unitName: request.unitName,
+      safetyUnit: request.safetyUnit ?? false,
+      hmiName: request.hmiName,
+      hmiKind: request.hmiKind,
+    });
+    return response.rows ?? [];
+  });
+
   const updateTree = (): void => {
     if (state === 'connected') {
       const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
       const manifest = root ? readManifest(root) : { projectPath: '', plc: '', blocks: {} };
-      treeProvider.setData(selectedPlc, remoteBlocks, manifest, root ?? '');
+      treeProvider.setData(selectedPlc, remoteBlocks, manifest, root ?? '', {
+        objects: projectObjects,
+        snapshot: networkSnapshot,
+      });
     } else {
       treeProvider.setDisconnected();
     }
   };
 
   const refreshRemoteBlocks = async (): Promise<void> => {
-    const response = await getBridge().request<ListBlocksResponse>('listBlocks');
-    remoteBlocks = response.blocks;
-    if (response.plc) {
-      selectedPlc = response.plc;
+    let catalog: ProjectObjects | undefined;
+    try {
+      catalog = await getBridge().request<ProjectObjects>('listProjectObjects');
+    } catch (error) {
+      log(`[tree] 读取工程对象目录失败，回退到程序块列表: ${formatError(error)}`);
     }
-    log(`[tree] 已读取 ${remoteBlocks.length} 个程序块`);
+    if (catalog) {
+      projectObjects = catalog;
+      remoteBlocks = catalog.blocks ?? [];
+      if (catalog.plc) {
+        selectedPlc = catalog.plc;
+      }
+      try {
+        networkSnapshot = await getBridge().request<NetworkSnapshot>('getNetworkConfig');
+      } catch (error) {
+        log(`[tree] 读取设备/子网摘要失败: ${formatError(error)}`);
+      }
+      log(
+        `[tree] 已读取工程对象：程序块 ${remoteBlocks.length}，数据类型 ${catalog.types?.length ?? 0}，` +
+          `变量表 ${catalog.tagTables?.length ?? 0}，监控表 ${catalog.watchTables?.length ?? 0}，` +
+          `强制表 ${catalog.forceTables?.length ?? 0}，软件单元 ${catalog.softwareUnits?.length ?? 0}，` +
+          `HMI ${catalog.hmi?.length ?? 0}，工艺对象 ${catalog.technologyObjects?.length ?? 0}`
+      );
+    } else {
+      const response = await getBridge().request<ListBlocksResponse>('listBlocks');
+      remoteBlocks = response.blocks;
+      if (response.plc) {
+        selectedPlc = response.plc;
+      }
+      log(`[tree] 已读取 ${remoteBlocks.length} 个程序块`);
+    }
     updateTree();
   };
 
@@ -204,6 +410,60 @@ export function activate(context: vscode.ExtensionContext): void {
     blockDiagnostics.set(uri, converted);
   };
 
+  const applyAnalysisFindings = (findings: AnalysisFinding[]): void => {
+    const root = workspaceRoot();
+    analysisDiagnostics.clear();
+    if (!root) {
+      return;
+    }
+    const grouped = new Map<string, vscode.Diagnostic[]>();
+    for (const finding of findings) {
+      const abs = finding.absPath ?? path.join(root, ...finding.file.split('/'));
+      if (!fs.existsSync(abs)) {
+        continue;
+      }
+      const line = Math.max(0, finding.line - 1);
+      const diagnostic = new vscode.Diagnostic(
+        new vscode.Range(line, 0, line, Math.max(1, finding.column)),
+        `[${finding.rule}] ${finding.message}`,
+        finding.severity === 'error'
+          ? vscode.DiagnosticSeverity.Error
+          : finding.severity === 'warning'
+            ? vscode.DiagnosticSeverity.Warning
+            : vscode.DiagnosticSeverity.Information
+      );
+      diagnostic.source = 'TIA Automation';
+      const list = grouped.get(abs) ?? [];
+      list.push(diagnostic);
+      grouped.set(abs, list);
+    }
+    for (const [abs, items] of grouped) {
+      analysisDiagnostics.set(vscode.Uri.file(abs), items);
+    }
+  };
+
+  const refreshWorkspaceDiagnostics = (): void => {
+    const root = workspaceRoot();
+    if (!root) {
+      return;
+    }
+    try {
+      const index = buildWorkspaceIndex(root);
+      if (index.blocks.length === 0 && index.tagTables.length === 0) {
+        analysisDiagnostics.clear();
+        return;
+      }
+      const config = vscode.workspace.getConfiguration('tiaAutomation');
+      const findings = analyzeWorkspace(index, {
+        semanticRules: config.get<boolean>('semanticRules', true),
+        lint: true,
+      });
+      applyAnalysisFindings(findings);
+    } catch (error) {
+      log(`[analysis] 刷新离线诊断失败: ${formatError(error)}`);
+    }
+  };
+
   const validateActiveBlock = async (arg?: unknown): Promise<void> => {
     const uri = resolveEditorUri(arg);
     if (!uri || uri.scheme !== 'file') {
@@ -247,6 +507,22 @@ export function activate(context: vscode.ExtensionContext): void {
     const sourceLabel = `PLC ${plcName} · ${pathLabel}${stale ? '（上次导出，可能已过期）' : '（实时导出）'}`;
     if (block.kind === 'scl') {
       return buildPreviewFromSource(block.content ?? '', 'scl', {
+        name: block.name,
+        sourceLabel,
+        notice,
+        canRefresh: true,
+      });
+    }
+    if (block.kind === 'sd') {
+      return buildPreviewFromSd(block.content ?? '', block.resourceContent, {
+        name: block.name,
+        sourceLabel,
+        notice,
+        canRefresh: true,
+      });
+    }
+    if (block.kind === 'db') {
+      return buildPreviewFromDbSource(block.content ?? '', {
         name: block.name,
         sourceLabel,
         notice,
@@ -330,33 +606,24 @@ export function activate(context: vscode.ExtensionContext): void {
   const buildLocalDocument = (fsPath: string, notice?: string): PreviewDocument => {
     const text = fs.readFileSync(fsPath, 'utf8');
     const ext = path.extname(fsPath).toLowerCase();
-    const name = path.basename(fsPath, ext);
+    const parsedName = parseBlockFileName(path.basename(fsPath));
+    const name = parsedName ? parsedName.name : path.basename(fsPath, ext);
     const sourceLabel = relativePathLabel(fsPath);
     if (ext === '.scl') {
       return buildPreviewFromSource(text, 'scl', { name, sourceLabel, notice });
     }
     if (ext === '.db') {
-      return buildPreviewFromSource(text, 's7db', { name, sourceLabel, notice });
+      return buildPreviewFromDbSource(text, { name, sourceLabel, notice });
+    }
+    if (ext === '.s7dcl') {
+      const resPath = fsPath.slice(0, -'.s7dcl'.length) + '.s7res';
+      const resourceText = fs.existsSync(resPath) ? fs.readFileSync(resPath, 'utf8') : undefined;
+      return buildPreviewFromSd(text, resourceText, { name, sourceLabel, notice });
     }
     return buildPreviewFromXml(text, { name, sourceLabel, notice });
   };
 
-  const browseBlockFile = async (arg?: unknown): Promise<void> => {
-    const uri = resolveEditorUri(arg);
-    if (!uri || uri.scheme !== 'file') {
-      vscode.window.showWarningMessage('请先打开工作区 blocks/ 下的块文件');
-      return;
-    }
-    const fsPath = uri.fsPath;
-    if (!isInBlocksFolder(fsPath)) {
-      vscode.window.showWarningMessage('「浏览块」仅适用于工作区 blocks/ 目录下的块文件');
-      return;
-    }
-    const ext = path.extname(fsPath).toLowerCase();
-    if (ext !== '.xml' && ext !== '.scl' && ext !== '.db') {
-      vscode.window.showWarningMessage('仅支持浏览 .xml / .scl / .db 块文件');
-      return;
-    }
+  const showLocalPreview = async (fsPath: string): Promise<void> => {
     try {
       const target: PreviewTarget = {
         kind: 'local',
@@ -371,6 +638,86 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.window.showErrorMessage(`浏览块失败: ${message}`);
     }
   };
+
+  const browseBlockFile = async (arg?: unknown): Promise<void> => {
+    const uri = resolveEditorUri(arg);
+    if (!uri || uri.scheme !== 'file') {
+      vscode.window.showWarningMessage('请先打开工作区 blocks/ 下的块文件');
+      return;
+    }
+    const fsPath = uri.fsPath;
+    if (!isInBlocksFolder(fsPath)) {
+      vscode.window.showWarningMessage('「浏览块」仅适用于工作区 blocks/ 目录下的块文件');
+      return;
+    }
+    const ext = path.extname(fsPath).toLowerCase();
+    if (ext !== '.xml' && ext !== '.scl' && ext !== '.db' && ext !== '.s7dcl') {
+      vscode.window.showWarningMessage('仅支持浏览 .xml / .scl / .db / .s7dcl 块文件');
+      return;
+    }
+    await showLocalPreview(fsPath);
+  };
+
+  const findLocalBlockFile = (root: string, name: string): string | undefined => {
+    const wanted = name.toLowerCase();
+    const manifest = readManifest(root);
+    for (const entry of Object.values(manifest.blocks)) {
+      if (entry.name.toLowerCase() === wanted) {
+        const candidate = path.join(root, ...blockRelPath(entry.groupPath, entry.name, entry.kind).split('/'));
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+    const blocksDir = path.join(root, 'blocks');
+    if (!fs.existsSync(blocksDir)) {
+      return undefined;
+    }
+    const walk = (dir: string, depth: number): string | undefined => {
+      if (depth > 8) {
+        return undefined;
+      }
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          const found = walk(full, depth + 1);
+          if (found) {
+            return found;
+          }
+        } else if (/\.(xml|scl|db|s7dcl)$/i.test(entry.name)) {
+          const parsedName = parseBlockFileName(entry.name);
+          const fileBlockName = parsedName ? parsedName.name : path.basename(entry.name, path.extname(entry.name));
+          if (fileBlockName.toLowerCase() === wanted) {
+            return full;
+          }
+        }
+      }
+      return undefined;
+    };
+    return walk(blocksDir, 0);
+  };
+
+  const openBlockByName = async (name: string): Promise<void> => {
+    const targetName = name.trim();
+    if (!targetName) {
+      return;
+    }
+    if (state === 'connected') {
+      const meta = remoteBlocks.find((item) => item.name.toLowerCase() === targetName.toLowerCase());
+      if (meta) {
+        await openRemotePreview(meta, true);
+        return;
+      }
+    }
+    const root = workspaceRoot();
+    const local = root ? findLocalBlockFile(root, targetName) : undefined;
+    if (local) {
+      await showLocalPreview(local);
+      return;
+    }
+    vscode.window.showInformationMessage(`未在当前项目或工作区找到块 ${targetName}`);
+  };
+  previewPanel.onOpenBlock = openBlockByName;
 
   const connect = async (): Promise<void> => {
     if (state === 'connecting' || state === 'connected') {
@@ -408,7 +755,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
       state = 'connected';
       updateStatusBar();
+      await safeRefreshRemoteBlocks();
+      if (selectedPlc && result.selectedPlc && selectedPlc !== result.selectedPlc) {
+        log(`[connect] 当前 PLC: ${selectedPlc}`);
+      }
       updateTree();
+      refreshWorkspaceDiagnostics();
       output.show(true);
       log(`[connect] 已连接已打开的博途项目: ${result.projectPath}，PLC: ${selectedPlc}，已读取 ${remoteBlocks.length} 个程序块`);
       vscode.window.showInformationMessage(
@@ -441,6 +793,8 @@ export function activate(context: vscode.ExtensionContext): void {
     selectedPlc = '';
     availablePlcs = [];
     remoteBlocks = [];
+    projectObjects = undefined;
+    networkSnapshot = undefined;
     lastError = '';
     diagnostics.clear();
     updateStatusBar();
@@ -528,6 +882,27 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  const approvePushPlan = async (plan: PushPlan, preflight: PreflightResult): Promise<boolean> => {
+    const createCount = plan.files.filter((file) => file.action === 'create').length;
+    const overwriteCount = plan.files.length - createCount;
+    const lines = [
+      `目标项目: ${plan.projectPath || '（未知）'} · PLC: ${plan.plc || selectedPlc}`,
+      `计划哈希 (planHash): ${plan.planHash}`,
+      `待写入 ${plan.files.length} 个块（新建 ${createCount}，覆盖 ${overwriteCount}）：`,
+      ...plan.files.slice(0, 12).map((file) => `  • ${describePlanFile(file)}`),
+      plan.files.length > 12 ? `  … 其余 ${plan.files.length - 12} 个文件` : '',
+      preflight.warnings > 0 ? `预检警告 ${preflight.warnings} 条（详见输出面板与问题面板）` : '',
+      '批准后先复核 TIA 目标状态与本地文件哈希；不一致将返回 PLAN_STALE 并拒绝写入。',
+      '写入后读回验证并保存项目；执行过程的审批、开始与结果写入哈希链审计日志。',
+    ].filter((line) => line.length > 0);
+    const choice = await vscode.window.showWarningMessage(
+      '批准将块写入 TIA Portal？',
+      { modal: true, detail: lines.join('\n') },
+      '批准并推送'
+    );
+    return choice === '批准并推送';
+  };
+
   const push = async (): Promise<boolean> => {
     const root = requireWorkspace();
     if (!root || !requireConnected()) {
@@ -535,28 +910,93 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     try {
       output.show(true);
-      log('[push] 开始推送…');
+      log('[push] 开始推送：预检 → 计划哈希 → 人工批准 → 复核 → 写入 → 读回验证…');
       const manifest = readManifest(root);
       manifest.projectPath = currentProjectPath;
       manifest.plc = selectedPlc;
-      const summary = await pushBlocks(getBridge(), root, manifest, log);
-      const message =
-        `推送完成：推送 ${summary.pushed}，未变化 ${summary.unchanged}，` +
-        `冲突 ${summary.conflicts.length}，失败 ${summary.failed.length}`;
-      log(`[push] ${message}`);
-      summary.conflicts.forEach((item) => log(`[push] 冲突: ${item}`));
-      summary.failed.forEach((item) => log(`[push] 失败: ${item}`));
-      if (summary.saveError) {
-        log(`[push] 保存项目失败: ${summary.saveError}`);
+      const config = vscode.workspace.getConfiguration('tiaAutomation');
+      const requireApproval = config.get<boolean>('requirePushApproval', true);
+      const result = await pushWithApproval({
+        bridge: getBridge(),
+        root,
+        manifest,
+        projectPath: currentProjectPath,
+        plc: selectedPlc,
+        log,
+        semanticRules: config.get<boolean>('semanticRules', true),
+        approve: async (plan, preflight) => {
+          preflight.findings.forEach((finding) =>
+            log(
+              `[push] ${finding.severity === 'error' ? '错误' : finding.severity === 'warning' ? '警告' : '提示'} ` +
+                `${finding.file}:${finding.line} [${finding.rule}] ${finding.message}`
+            )
+          );
+          if (!requireApproval) {
+            log('[push] 已关闭推送审批（tiaAutomation.requirePushApproval=false），跳过人工批准');
+            return true;
+          }
+          return approvePushPlan(plan, preflight);
+        },
+      });
+      writeManifest(root, manifest);
+      if (result.plan) {
+        log(`[push] planHash=${result.plan.planHash} requestId=${result.requestId ?? '（未派发）'}`);
+      }
+      if (result.stages) {
+        log(
+          `[push] 阶段结果：write=${result.stages.write} readback=${result.stages.readback} ` +
+            `save=${result.stages.save} compile=${result.stages.compile} download=${result.stages.download}`
+        );
       }
       await safeRefreshRemoteBlocks();
-
-      if (summary.conflicts.length > 0 || summary.failed.length > 0 || summary.saveError) {
-        vscode.window.showWarningMessage(`${message}（详情见输出面板）`);
-      } else {
-        vscode.window.showInformationMessage(message);
+      refreshWorkspaceDiagnostics();
+      const reasons = result.reasons ?? [];
+      switch (result.status) {
+        case 'blocked': {
+          reasons.forEach((reason) => log(`[push] 预检阻止: ${reason}`));
+          if (result.preflight) {
+            reportPanel.show(reportPreflight(result.preflight));
+          }
+          vscode.window.showErrorMessage(`推送被预检阻止：${reasons[0] ?? '存在错误'}（详情见报告面板）`);
+          return false;
+        }
+        case 'rejected':
+          vscode.window.showInformationMessage('已取消推送：未写入 TIA，决定已记入审计日志');
+          return false;
+        case 'stale':
+          reasons.forEach((reason) => log(`[push] PLAN_STALE: ${reason}`));
+          appendAudit(root, {
+            tool: 'push',
+            action: 'plan-stale',
+            planHash: result.plan?.planHash,
+            outcome: 'rejected',
+            details: { reasons },
+          });
+          vscode.window.showWarningMessage(`计划已过期（PLAN_STALE），未写入：${reasons[0] ?? '目标状态已变化'}`);
+          return false;
+        case 'noop':
+          vscode.window.showInformationMessage('没有需要推送的新增或修改块');
+          return true;
+        case 'unknown':
+          vscode.window.showWarningMessage(
+            `推送结果未知（请求 ${result.requestId ?? '?'}）。不会自动重试；请使用「TIA Automation: 核对未确认写入」确认 TIA 侧实际状态。`
+          );
+          return false;
+        case 'done': {
+          const readback = result.readbackFailed && result.readbackFailed.length > 0
+            ? `（读回提示：${result.readbackFailed.join('；')}）`
+            : '';
+          vscode.window.showInformationMessage(
+            `推送完成：写入并读回验证 ${result.summary.pushed} 个块，项目已保存${readback}`
+          );
+          return true;
+        }
+        default:
+          vscode.window.showWarningMessage(
+            `推送部分完成：成功 ${result.summary.pushed}，失败 ${result.summary.failed.length}（详情见输出面板/审计日志）`
+          );
+          return false;
       }
-      return true;
     } catch (error) {
       log(`[push] 失败: ${formatError(error)}`);
       vscode.window.showErrorMessage(`推送失败: ${formatError(error)}`);
@@ -672,7 +1112,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const entry = Object.values(manifest.blocks).find(
       (item) => blockKey(item.groupPath, item.name) === entryKey
     );
-    const expectedKind = meta.language.toUpperCase() === 'SCL' ? 'scl' : 'xml';
+    const expectedKind = kindForBlock(meta.language, meta.blockType);
     const rel = entry
       ? blockRelPath(entry.groupPath, entry.name, entry.kind)
       : blockRelPath(meta.groupPath, meta.name, expectedKind);
@@ -754,13 +1194,1037 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  const NETWORK_CONFIG_RELATIVE = 'network/network.json';
+
+  const networkConfigPath = (root: string): string => path.join(root, ...NETWORK_CONFIG_RELATIVE.split('/'));
+
+  const readLocalNetworkConfig = (root: string): { config?: NetworkConfigFile; error?: string } => {
+    const file = networkConfigPath(root);
+    if (!fs.existsSync(file)) {
+      return { error: '工作区还没有 network/network.json，请先「从博途读取」' };
+    }
+    try {
+      return parseConfigText(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      return { error: `读取 network.json 失败: ${formatError(error)}` };
+    }
+  };
+
+  const writeLocalNetworkConfig = (root: string, config: NetworkConfigFile): void => {
+    const file = networkConfigPath(root);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  };
+
+  const fetchNetworkSnapshot = async (): Promise<NetworkSnapshot> => {
+    const snapshot = await getBridge().request<NetworkSnapshot>('getNetworkConfig');
+    if (!snapshot || !Array.isArray(snapshot.subnets) || !Array.isArray(snapshot.devices)) {
+      throw new Error('桥接返回的网络组态数据格式不正确');
+    }
+    return snapshot;
+  };
+
+  const refreshNetworkFromTia = async (root: string, quiet = false): Promise<NetworkConfigFile | undefined> => {
+    if (!requireConnected()) {
+      return undefined;
+    }
+    try {
+      output.show(true);
+      log('[network] 从博途读取设备和网络组态…');
+      const snapshot = await fetchNetworkSnapshot();
+      const config = createConfigFromSnapshot(snapshot, currentProjectPath || root);
+      writeLocalNetworkConfig(root, config);
+      log(`[network] 已写入 ${NETWORK_CONFIG_RELATIVE}（子网 ${config.subnets.length}，设备 ${config.devices.length}，IO 系统 ${config.ioSystems.length}，拓扑链路 ${config.portLinks.length}）`);
+      if (!quiet) {
+        vscode.window.showInformationMessage(
+          `已从博途读取网络组态：${config.subnets.length} 个子网，${config.devices.length} 台设备`
+        );
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, {
+          notice: `已从博途读取并更新 ${NETWORK_CONFIG_RELATIVE}`,
+          warning: undefined,
+          busy: undefined,
+        });
+      }
+      return config;
+    } catch (error) {
+      const message = formatError(error);
+      log(`[network] 读取失败: ${message}`);
+      vscode.window.showErrorMessage(`读取网络组态失败: ${message}`);
+      if (networkPanel.isOpen) {
+        const local = readLocalNetworkConfig(root);
+        if (local.config) {
+          networkPanel.update(local.config, { warning: `读取博途网络组态失败: ${message}` });
+        }
+      }
+      return undefined;
+    }
+  };
+
+  const ensureNetworkConfig = async (root: string): Promise<NetworkConfigFile | undefined> => {
+    const local = readLocalNetworkConfig(root);
+    if (local.config) {
+      return local.config;
+    }
+    if (!fs.existsSync(networkConfigPath(root))) {
+      if (state !== 'connected') {
+        vscode.window.showWarningMessage('请先连接 TIA 项目以读取网络组态');
+        return undefined;
+      }
+      return refreshNetworkFromTia(root, true);
+    }
+    vscode.window.showErrorMessage(local.error ?? 'network.json 无效');
+    return undefined;
+  };
+
+  const openNetworkView = async (key?: unknown): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const target = key === 'topology' || key === 'config' ? key : 'network';
+    const config = await ensureNetworkConfig(root);
+    if (!config) {
+      return;
+    }
+    if (target === 'config') {
+      const file = networkConfigPath(root);
+      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+      return;
+    }
+    networkPanel.show(config, target, { notice: undefined, warning: undefined, busy: undefined });
+  };
+
+  const syncNetworkToTia = async (root: string, manual = false): Promise<void> => {
+    if (state !== 'connected') {
+      const message = '未连接博途，改动仅保存在 network.json，尚未同步到博途';
+      if (manual) {
+        vscode.window.showWarningMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        const local = readLocalNetworkConfig(root);
+        if (local.config) {
+          networkPanel.update(local.config, {
+            notice: manual ? undefined : message,
+            warning: manual ? message : undefined,
+            busy: undefined,
+          });
+        }
+      }
+      return;
+    }
+    const local = readLocalNetworkConfig(root);
+    if (!local.config) {
+      const message = local.error ?? 'network.json 无效';
+      log(`[network] 同步失败: ${message}`);
+      if (manual) {
+        vscode.window.showErrorMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.setState({ busy: undefined, warning: message });
+      }
+      return;
+    }
+    const config = local.config;
+    if (!config.tiaDigest) {
+      const message = 'network.json 缺少基线摘要，请先执行「从博途读取」';
+      log(`[network] ${message}`);
+      if (manual) {
+        vscode.window.showWarningMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, { warning: message, busy: undefined });
+      }
+      return;
+    }
+    let snapshot: NetworkSnapshot;
+    try {
+      snapshot = await fetchNetworkSnapshot();
+    } catch (error) {
+      const message = `读取博途当前网络组态失败: ${formatError(error)}`;
+      log(`[network] ${message}`);
+      if (manual) {
+        vscode.window.showErrorMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, { warning: message, busy: undefined });
+      }
+      return;
+    }
+    const currentDigest = snapshotDigest(snapshot);
+    if (currentDigest !== config.tiaDigest) {
+      const message =
+        '博途网络组态自上次读取后已发生变化，已拒绝同步。请先执行「从博途读取」重新生成 network.json。';
+      log(`[network] 基线不一致: json=${config.tiaDigest} tia=${currentDigest}`);
+      if (manual) {
+        vscode.window.showWarningMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, { warning: message, busy: undefined });
+      }
+      return;
+    }
+    const plan = diffNetworkConfig(config, snapshot);
+    if (plan.errors.length > 0) {
+      const message = `网络组态存在 ${plan.errors.length} 个问题，无法同步：${plan.errors.slice(0, 5).join('；')}`;
+      log(`[network] ${message}`);
+      if (manual) {
+        vscode.window.showErrorMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, { warning: plan.errors.join('；'), busy: undefined });
+      }
+      return;
+    }
+    if (plan.items.length === 0) {
+      if (networkPanel.isOpen) {
+        networkPanel.update(config, {
+          notice: manual ? '已与博途同步（无变更）' : '已与博途同步',
+          warning: undefined,
+          busy: undefined,
+        });
+      }
+      if (manual) {
+        vscode.window.showInformationMessage('已与博途同步，没有需要应用的变更');
+      }
+      return;
+    }
+    const detail = plan.items.map((item, index) => `${index + 1}. ${item.description}`).join('\n');
+    log(`[network] 实时同步 ${plan.items.length} 项变更:\n${detail}`);
+    if (networkPanel.isOpen) {
+      networkPanel.setState({
+        busy: `正在实时同步 ${plan.items.length} 项变更到博途…`,
+        warning: undefined,
+        notice: undefined,
+      });
+    }
+    try {
+      const response = await getBridge().request<{
+        results: Array<{ type: string; ok: boolean; error?: string }>;
+        saved: boolean;
+        saveError?: string;
+        snapshot?: NetworkSnapshot;
+      }>('applyNetworkPlan', { operations: plan.items.map((item) => item.operation) });
+      const results = response.results ?? [];
+      let succeeded = 0;
+      results.forEach((result, index) => {
+        if (result.ok) {
+          succeeded++;
+          log(`[network] ✓ ${plan.items[index]?.description ?? result.type}`);
+        } else {
+          log(`[network] ✗ ${plan.items[index]?.description ?? result.type}: ${result.error ?? '未知错误'}`);
+        }
+      });
+      const allOk = results.length === plan.items.length && results.every((result) => result.ok);
+      let updated: NetworkConfigFile = config;
+      if (response.snapshot) {
+        if (allOk && response.saved && !response.saveError) {
+          updated = createConfigFromSnapshot(response.snapshot, config.projectPath ?? currentProjectPath ?? root);
+        } else {
+          updated = { ...config, tiaDigest: snapshotDigest(response.snapshot) };
+        }
+        writeLocalNetworkConfig(root, updated);
+      }
+      const failed = results.length - succeeded;
+      const failureDetails = results
+        .map((result, index) =>
+          result.ok ? undefined : `${plan.items[index]?.description ?? result.type}: ${result.error ?? '未知错误'}`
+        )
+        .filter((item): item is string => Boolean(item));
+      const failureText =
+        failureDetails.length > 0
+          ? `；失败原因: ${failureDetails.slice(0, 3).join('；')}${failureDetails.length > 3 ? '…' : ''}`
+          : '';
+      const summary =
+        allOk && response.saved && !response.saveError
+          ? `已应用 ${succeeded} 项变更并保存项目`
+          : `应用完成：成功 ${succeeded}，失败 ${failed}${response.saveError ? `；保存项目失败: ${response.saveError}` : ''}${failureText}`;
+      log(`[network] ${summary}`);
+      if (networkPanel.isOpen) {
+        networkPanel.update(updated, {
+          notice: allOk && response.saved && !response.saveError ? `已实时同步到博途：${succeeded} 项变更` : undefined,
+          warning: allOk && response.saved && !response.saveError ? undefined : summary,
+          busy: undefined,
+        });
+      }
+      if (allOk && response.saved && !response.saveError) {
+        if (manual) {
+          vscode.window.showInformationMessage(summary);
+        }
+      } else {
+        vscode.window.showWarningMessage(summary);
+      }
+    } catch (error) {
+      const message = `同步网络组态失败: ${formatError(error)}`;
+      log(`[network] ${message}`);
+      if (manual) {
+        vscode.window.showErrorMessage(message);
+      }
+      if (networkPanel.isOpen) {
+        networkPanel.setState({ busy: undefined, warning: message });
+      }
+    }
+  };
+
+  let networkTaskQueue: Promise<void> = Promise.resolve();
+  const enqueueNetworkTask = (task: () => Promise<void>): Promise<void> => {
+    networkTaskQueue = networkTaskQueue
+      .then(task)
+      .catch((error) => {
+        log(`[network] 网络组态队列异常: ${formatError(error)}`);
+      });
+    return networkTaskQueue;
+  };
+  const enqueueNetworkSync = (root: string, manual = false): Promise<void> =>
+    enqueueNetworkTask(() => syncNetworkToTia(root, manual));
+
+  networkPanel.onEdit = (action: NetworkEditAction): Promise<void> => {
+    const root = workspaceRoot();
+    if (!root) {
+      return Promise.resolve();
+    }
+    return enqueueNetworkTask(async () => {
+      const current = readLocalNetworkConfig(root).config;
+      if (!current) {
+        if (networkPanel.isOpen) {
+          networkPanel.setState({ warning: '无法读取 network.json，请重新从博途读取' });
+        }
+        return;
+      }
+      const result = applyEditAction(current, action);
+      if (!result.config) {
+        if (networkPanel.isOpen) {
+          networkPanel.update(current, { warning: result.error ?? '编辑失败' });
+        }
+        return;
+      }
+      writeLocalNetworkConfig(root, result.config);
+      if (networkPanel.isOpen) {
+        networkPanel.update(result.config, {
+          warning: undefined,
+          notice: state === 'connected' ? '已更新，正在实时同步到博途…' : '已更新 network.json（未连接博途，暂未同步）',
+          busy: undefined,
+        });
+      }
+      if (state === 'connected') {
+        await syncNetworkToTia(root, false);
+      }
+    });
+  };
+
+  networkPanel.onCommand = async (command: string) => {
+    const root = workspaceRoot();
+    if (!root) {
+      return;
+    }
+    if (command === 'readFromTia') {
+      await enqueueNetworkTask(async () => {
+        await refreshNetworkFromTia(root);
+      });
+    } else if (command === 'apply') {
+      await enqueueNetworkSync(root, true);
+    } else if (command === 'openConfig') {
+      const config = await ensureNetworkConfig(root);
+      if (config) {
+        await vscode.window.showTextDocument(vscode.Uri.file(networkConfigPath(root)), { preview: false });
+      }
+    }
+  };
+
+  const configureMaterialFileIcons = async (): Promise<void> => {
+    const iconTheme = vscode.workspace.getConfiguration('workbench').get<string>('iconTheme');
+    if (iconTheme !== 'material-icon-theme' || !vscode.extensions.getExtension('pkief.material-icon-theme')) {
+      return;
+    }
+    const config = vscode.workspace.getConfiguration('material-icon-theme');
+    const current: Record<string, string> = {
+      ...(config.get<Record<string, string>>('files.associations') ?? {}),
+    };
+    const wanted: Record<string, string> = {
+      '*.s7dcl': 'flow',
+      '*.s7res': 'json',
+      '*.scl': 'console',
+      '*.udt': 'database',
+      '*.db': 'database',
+    };
+    let changed = false;
+    for (const [pattern, icon] of Object.entries(wanted)) {
+      if (!(pattern in current)) {
+        current[pattern] = icon;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await config.update('files.associations', current, vscode.ConfigurationTarget.Global);
+      log('[icons] 已为 Material Icon Theme 添加 TIA 块文件图标关联');
+    }
+  };
+
+  const openReportFile = async (filePath: string, line: number): Promise<void> => {
+    try {
+      const document = await vscode.window.showTextDocument(vscode.Uri.file(filePath), { preview: false });
+      const position = new vscode.Position(Math.max(0, line - 1), 0);
+      document.selection = new vscode.Selection(position, position);
+      document.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+    } catch (error) {
+      log(`[report] 打开文件失败 ${filePath}:${line}: ${formatError(error)}`);
+    }
+  };
+  reportPanel.onOpenFile = (filePath, line) => {
+    void openReportFile(filePath, line);
+  };
+
+  const listBlockRelFiles = (root: string): string[] => {
+    const blocksDir = path.join(root, 'blocks');
+    if (!fs.existsSync(blocksDir)) {
+      return [];
+    }
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.isFile() && /\.(xml|scl|db|s7dcl)$/i.test(entry.name)) {
+          files.push(path.relative(root, full).split(path.sep).join('/'));
+        }
+      }
+    };
+    walk(blocksDir);
+    return files.sort();
+  };
+
+  const runPreflightCommand = async (title = '导入前检查与推送预览'): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    try {
+      const manifest = readManifest(root);
+      manifest.projectPath = manifest.projectPath || currentProjectPath;
+      const offline = state !== 'connected';
+      let remoteForCheck: RemoteMeta[] = [];
+      if (!offline) {
+        const meta = await getBridge().request<ListBlocksResponse>('listBlocks');
+        remoteForCheck = meta.blocks;
+      }
+      const config = vscode.workspace.getConfiguration('tiaAutomation');
+      const result = runPreflight({
+        root,
+        manifest,
+        remoteBlocks: remoteForCheck,
+        projectPath: currentProjectPath || manifest.projectPath,
+        plc: selectedPlc || manifest.plc,
+        semanticRules: config.get<boolean>('semanticRules', true),
+        lint: true,
+        offline,
+      });
+      applyAnalysisFindings(result.findings);
+      reportPanel.show(reportPreflight(result, title));
+      const pending = result.items.filter((item) => item.status === 'push' || item.status === 'blocked' || item.status === 'conflict').length;
+      log(`[preflight] 待处理 ${pending}，阻止 ${result.blockers.length}，错误 ${result.errors}，警告 ${result.warnings}`);
+      if (result.blockers.length > 0) {
+        vscode.window.showErrorMessage(`预检发现 ${result.blockers.length} 项阻止推送的问题（详情见报告面板与问题面板）`);
+      } else {
+        const hash = result.plan ? result.plan.planHash : '—';
+        vscode.window.showInformationMessage(
+          `预检通过：${pending} 个块待推送，planHash ${hash === '—' ? '—' : hash.slice(0, 12) + '…'}`
+        );
+      }
+    } catch (error) {
+      log(`[preflight] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`导入前检查失败: ${formatError(error)}`);
+    }
+  };
+
+  const pickBlockFromIndex = async (
+    index: ReturnType<typeof buildWorkspaceIndex>,
+    placeHolder: string
+  ): Promise<string | undefined> => {
+    if (index.blocks.length === 0) {
+      vscode.window.showWarningMessage('工作区 blocks/ 下没有可分析的块导出文件');
+      return undefined;
+    }
+    const picked = await vscode.window.showQuickPick(
+      [...index.blocks]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((block) => ({
+          label: block.name,
+          description: `${block.id} · ${block.blockType} · ${block.language}`,
+        })),
+      { placeHolder, matchOnDescription: true }
+    );
+    return picked?.label;
+  };
+
+  const runOfflineAnalysisCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const index = buildWorkspaceIndex(root);
+    const actionItems: Array<vscode.QuickPickItem & { action: string }> = [
+      { label: '$(list-tree) 块清单', description: '索引中的块、调用与状态机数量', action: 'summary' },
+      { label: '$(call-incoming) 调用者', description: '谁调用了指定块', action: 'callers' },
+      { label: '$(call-outgoing) 被调用块', description: '指定块调用了谁', action: 'callees' },
+      { label: '$(git-branch) 调用路径', description: '从 OB 根到指定块的路径', action: 'callPaths' },
+      { label: '$(debug-disconnect) 不可达块', description: '未从 OB 根显式调用到达的 FC/FB', action: 'unreachable' },
+      { label: '$(question) 未解析调用', description: '无法匹配到导出块的调用', action: 'unresolved' },
+      { label: '$(references) 符号引用', description: '列出符号的全部读写点与网络号', action: 'references' },
+      { label: '$(pulse) 信号追踪', description: '按同网络 读→写 逐跳追踪信号来源', action: 'trace' },
+      { label: '$(type-hierarchy) 影响面', description: '列出读者及逐级调用者', action: 'impact' },
+      { label: '$(circle-slash) 未使用定义', description: 'DB 成员/变量表定义未见引用', action: 'unusedDefinitions' },
+      { label: '$(eye) 只读未写', description: '有读取但未见写入的符号', action: 'readOnlyUnwritten' },
+      { label: '$(edit) 只写未读', description: '有写入但未见读取的符号', action: 'writeOnly' },
+      { label: '$(symbol-event) SCL 状态机', description: '从 CASE 提取状态与转移并生成 Mermaid', action: 'stateMachines' },
+    ];
+    const picked = await vscode.window.showQuickPick(actionItems, { placeHolder: '选择离线分析操作（不需要连接 TIA）' });
+    if (!picked) {
+      return;
+    }
+    let target = '';
+    try {
+      if (picked.action === 'callers' || picked.action === 'callees' || picked.action === 'callPaths') {
+        const block = await pickBlockFromIndex(index, '选择目标块');
+        if (!block) {
+          return;
+        }
+        target = block;
+      } else if (picked.action === 'references' || picked.action === 'trace' || picked.action === 'impact') {
+        const input = await vscode.window.showInputBox({
+          prompt: '输入符号路径（支持 "DB".Member、Motor、DB.Member）',
+          placeHolder: '例如 "Motor".Run',
+          validateInput: (value) => (value.trim().length === 0 ? '请输入符号名' : undefined),
+        });
+        if (!input) {
+          return;
+        }
+        target = input.trim();
+      } else if (picked.action === 'stateMachines') {
+        const withMachines = index.blocks.filter((block) => block.stateMachines.length > 0);
+        const choices: Array<vscode.QuickPickItem & { id: string }> = [
+          { label: '全部块', description: `${withMachines.length} 个状态机`, id: '' },
+          ...withMachines.map((block) => ({ label: block.name, description: block.id, id: block.id })),
+        ];
+        const chosen = await vscode.window.showQuickPick(choices, { placeHolder: '选择要查看状态机的块（可留空查看全部）' });
+        if (!chosen) {
+          return;
+        }
+        target = chosen.id;
+      }
+      reportPanel.show(reportReferenceAnalysis(index, picked.action, target));
+    } catch (error) {
+      log(`[analysis] ${picked.action} 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`离线分析失败: ${formatError(error)}`);
+    }
+  };
+
+  const runStateMachinesCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const index = buildWorkspaceIndex(root);
+    const withMachines = index.blocks.filter((block) => block.stateMachines.length > 0);
+    if (withMachines.length === 0) {
+      vscode.window.showInformationMessage('工作区导出中未发现 SCL CASE 状态机');
+      return;
+    }
+    const choices: Array<vscode.QuickPickItem & { id: string }> = [
+      { label: '全部块', description: `${withMachines.length} 个状态机`, id: '' },
+      ...withMachines.map((block) => ({ label: block.name, description: block.id, id: block.id })),
+    ];
+    const chosen = await vscode.window.showQuickPick(choices, { placeHolder: '选择要查看状态机的块' });
+    if (!chosen) {
+      return;
+    }
+    reportPanel.show(reportReferenceAnalysis(index, 'stateMachines', chosen.id));
+  };
+
+  const runDbLayoutCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    try {
+      const index = buildWorkspaceIndex(root);
+      const dbBlocks = index.blocks.filter(
+        (block) => block.kind === 'db' || block.blockType === 'GlobalDB' || block.blockType === 'DB'
+      );
+      if (dbBlocks.length === 0) {
+        vscode.window.showWarningMessage('工作区 blocks/ 下没有全局 DB（.db 或 DB .xml）');
+        return;
+      }
+      const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+      let block = activePath ? dbBlocks.find((item) => path.resolve(item.absPath) === path.resolve(activePath)) : undefined;
+      if (!block) {
+        const picked = await vscode.window.showQuickPick(
+          dbBlocks.map((item) => ({ label: item.name, description: item.id })),
+          { placeHolder: '选择要计算偏移表的全局 DB' }
+        );
+        if (!picked) {
+          return;
+        }
+        block = dbBlocks.find((item) => item.name === picked.label && item.id === picked.description);
+      }
+      if (!block) {
+        return;
+      }
+      const result = buildDbLayout(index, block.id);
+      const exportDir = path.join(root, '.tia-automation', 'exports');
+      fs.mkdirSync(exportDir, { recursive: true });
+      const baseName = block.name.replace(/[<>:"/\\|?*]/g, '_');
+      const csvPath = path.join(exportDir, `${baseName}.db-layout.csv`);
+      const xlsxPath = path.join(exportDir, `${baseName}.db-layout.xlsx`);
+      const columns = ['SymbolPath', 'S7Address', 'ByteOffset', 'BitOffset', 'SizeBits', 'DataType', 'StartValue', 'Comment'];
+      fs.writeFileSync(
+        csvPath,
+        toCsv(columns, result.rows.map((row) => ({
+          SymbolPath: row.symbolPath,
+          S7Address: row.s7Address,
+          ByteOffset: row.byteOffset,
+          BitOffset: row.bitOffset,
+          SizeBits: row.sizeBits,
+          DataType: row.dataType,
+          StartValue: row.startValue,
+          Comment: row.comment,
+        }))),
+        'utf8'
+      );
+      writeXlsx(xlsxPath, [
+        {
+          name: 'DB Layout',
+          rows: [columns, ...result.rows.map((row) => [
+            row.symbolPath,
+            row.s7Address,
+            row.byteOffset,
+            row.bitOffset,
+            row.sizeBits,
+            row.dataType,
+            row.startValue,
+            row.comment,
+          ])],
+        },
+      ]);
+      const report = reportDbLayout(block.name, result, block.absPath);
+      report.blocks.unshift({
+        kind: 'paragraph',
+        tone: 'info',
+        text: `已导出：${path.relative(root, csvPath)}、${path.relative(root, xlsxPath)}`,
+      });
+      reportPanel.show(report);
+      log(`[db-layout] ${block.name}: ${result.rows.length} 行，${result.sizeBytes} 字节`);
+      vscode.window.showInformationMessage(`DB ${block.name} 偏移表已生成：${result.rows.length} 行，${result.sizeBytes} 字节（已导出 CSV/XLSX）`);
+    } catch (error) {
+      log(`[db-layout] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`计算 DB 偏移表失败: ${formatError(error)}`);
+    }
+  };
+
+  const runLadExpressionCommand = async (arg?: unknown): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const files = listBlockRelFiles(root);
+    if (files.length === 0) {
+      vscode.window.showWarningMessage('工作区 blocks/ 下没有块文件');
+      return;
+    }
+    let rel: string | undefined;
+    const uri = resolveEditorUri(arg);
+    if (uri && uri.scheme === 'file' && isInBlocksFolder(uri.fsPath)) {
+      rel = path.relative(root, uri.fsPath).split(path.sep).join('/');
+    }
+    if (!rel) {
+      const picked = await vscode.window.showQuickPick(files, { placeHolder: '选择 LAD 块文件（.xml / .s7dcl）' });
+      rel = picked;
+    }
+    if (!rel) {
+      return;
+    }
+    try {
+      const absPath = path.join(root, ...rel.split('/'));
+      const text = fs.readFileSync(absPath, 'utf8');
+      const ext = path.extname(absPath).toLowerCase();
+      let networks: ReturnType<typeof describeLadNetwork>[] = [];
+      if (ext === '.xml') {
+        const parsed = parseBlockXml(text);
+        if (parsed.kind !== 'lad') {
+          throw new Error('该 XML 不是 LAD 块（或暂不支持该语言）');
+        }
+        networks = describeLadBlock(parsed);
+      } else if (ext === '.s7dcl') {
+        const resPath = absPath.slice(0, -'.s7dcl'.length) + '.s7res';
+        const resource = fs.existsSync(resPath) ? fs.readFileSync(resPath, 'utf8') : undefined;
+        const parsed = parseSdSource(text, resource);
+        networks = parsed.networks.map((network) => describeLadNetwork(network));
+      } else {
+        throw new Error('仅支持 .xml 与 .s7dcl（SD）块文件');
+      }
+      reportPanel.show(reportLadText(rel, networks));
+    } catch (error) {
+      log(`[lad-text] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`生成 LAD 逻辑表达式失败: ${formatError(error)}`);
+    }
+  };
+
+  const runCompareBlocksCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const files = listBlockRelFiles(root);
+    if (files.length < 2) {
+      vscode.window.showWarningMessage('工作区 blocks/ 下至少需要两个可比较的块文件');
+      return;
+    }
+    const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const activeRel = active && isInBlocksFolder(active) ? path.relative(root, active).split(path.sep).join('/') : undefined;
+    let left = activeRel && files.includes(activeRel) ? activeRel : undefined;
+    if (!left) {
+      left = await vscode.window.showQuickPick(files, { placeHolder: '选择左侧（基准）块文件' });
+    }
+    if (!left) {
+      return;
+    }
+    const right = await vscode.window.showQuickPick(
+      files.filter((file) => file !== left),
+      { placeHolder: `选择右侧（对比）块文件（左侧: ${left}）` }
+    );
+    if (!right) {
+      return;
+    }
+    try {
+      const diff = compareBlockFiles(root, left, right);
+      reportPanel.show(reportBlockDiff(diff));
+    } catch (error) {
+      log(`[diff] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`比较块失败: ${formatError(error)}`);
+    }
+  };
+
+  const runExportIoListCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root || !requireConnected()) {
+      return;
+    }
+    try {
+      output.show(true);
+      log('[io-list] 读取硬件 IO 地址与 PLC 变量表…');
+      const addressResponse = await getBridge().request<{ ranges: HardwareRange[] }>('getIoAddresses');
+      const hardware = addressResponse.ranges ?? [];
+      if (!projectObjects) {
+        projectObjects = await getBridge().request<ProjectObjects>('listProjectObjects');
+      }
+      const tagTables = projectObjects.tagTables ?? [];
+      const tags: IoTag[] = [];
+      for (const table of tagTables) {
+        try {
+          const detail = await getBridge().request<{ rows: Array<Record<string, unknown>> }>('getProjectObjectDetail', {
+            category: 'tagTable',
+            name: table.name,
+            groupPath: table.groupPath,
+            safetyUnit: false,
+          });
+          for (const row of detail.rows ?? []) {
+            const address = row.address === undefined || row.address === null ? '' : String(row.address);
+            if (!address) {
+              continue;
+            }
+            tags.push({
+              table: table.name,
+              name: String(row.name ?? ''),
+              dataType: String(row.dataType ?? ''),
+              address,
+              comment: row.comment === undefined || row.comment === null ? '' : String(row.comment),
+            });
+          }
+        } catch (error) {
+          log(`[io-list] 读取变量表 ${table.name} 失败: ${formatError(error)}`);
+        }
+      }
+      const result = buildIoList(hardware, tags);
+      const ioDir = path.join(root, 'io');
+      fs.mkdirSync(ioDir, { recursive: true });
+      const xlsxPath = path.join(ioDir, 'io-list.xlsx');
+      writeXlsx(xlsxPath, [
+        {
+          name: 'IO 点表',
+          rows: [
+            ['站/表', '槽', '位置', 'IO 类型', '地址区', '地址', '字节', '变量表', '变量', '数据类型', '注释', '模块', '订货号', '备注'],
+            ...result.rows.map((row) => [
+              row.station,
+              row.slot,
+              row.ownerPath,
+              row.ioType,
+              row.area,
+              row.address,
+              row.byteOffset,
+              row.tagTable,
+              row.tagName,
+              row.dataType,
+              row.comment,
+              row.moduleType,
+              row.orderNumber,
+              row.note,
+            ]),
+          ],
+        },
+        {
+          name: '地址冲突',
+          rows: [
+            ['类型', '左', '右', '起始位', '长度(bit)', '说明'],
+            ...result.conflicts.map((conflict) => [
+              conflict.kind,
+              conflict.left,
+              conflict.right,
+              conflict.startBit,
+              conflict.lengthBits,
+              conflict.description,
+            ]),
+          ],
+        },
+        {
+          name: '有变量无硬件',
+          rows: [
+            ['变量表', '变量', '地址', '数据类型'],
+            ...result.tagsWithoutHardware.map((tag) => [tag.table, tag.name, tag.address, tag.dataType]),
+          ],
+        },
+        {
+          name: '有硬件无变量',
+          rows: [
+            ['站', '槽', '位置', 'IO 类型', '起始字节', '字节数', '模块', '订货号'],
+            ...result.hardwareWithoutTags.map((gap) => [
+              gap.station,
+              gap.slot,
+              gap.ownerPath,
+              gap.ioType,
+              gap.startByte,
+              gap.lengthBytes,
+              gap.moduleType,
+              gap.orderNumber,
+            ]),
+          ],
+        },
+      ]);
+      const csvFiles: Array<[string, string[], Array<Record<string, unknown>>]> = [
+        [
+          'io-list.csv',
+          ['station', 'slot', 'ownerPath', 'ioType', 'area', 'address', 'byteOffset', 'tagTable', 'tagName', 'dataType', 'comment', 'moduleType', 'orderNumber', 'note'],
+          result.rows as unknown as Array<Record<string, unknown>>,
+        ],
+        [
+          'address-conflicts.csv',
+          ['kind', 'left', 'right', 'startBit', 'lengthBits', 'description'],
+          result.conflicts as unknown as Array<Record<string, unknown>>,
+        ],
+        [
+          'tags-without-hardware.csv',
+          ['table', 'name', 'address', 'dataType'],
+          result.tagsWithoutHardware as unknown as Array<Record<string, unknown>>,
+        ],
+        [
+          'hardware-without-tags.csv',
+          ['station', 'slot', 'ownerPath', 'ioType', 'startByte', 'lengthBytes', 'moduleType', 'orderNumber'],
+          result.hardwareWithoutTags as unknown as Array<Record<string, unknown>>,
+        ],
+      ];
+      const written: string[] = [path.relative(root, xlsxPath)];
+      for (const [name, columns, rows] of csvFiles) {
+        const file = path.join(ioDir, name);
+        fs.writeFileSync(file, toCsv(columns, rows), 'utf8');
+        written.push(path.relative(root, file));
+      }
+      const summaryPath = path.join(ioDir, 'io-list.summary.json');
+      fs.writeFileSync(
+        summaryPath,
+        JSON.stringify({ generatedAt: new Date().toISOString(), plc: selectedPlc, counts: result.counts }, null, 2) + '\n',
+        'utf8'
+      );
+      written.push(path.relative(root, summaryPath));
+      log(`[io-list] 已导出 ${written.join('、')}`);
+      reportPanel.show(reportIoList(result, written));
+      vscode.window.showInformationMessage(
+        `IO 对账完成：已对齐 ${result.counts.alignedTags} 个变量，冲突 ${result.counts.addressConflicts}，` +
+          `有变量无硬件 ${result.counts.tagsWithoutHardware}，有硬件无变量 ${result.counts.hardwareWithoutTags}`
+      );
+    } catch (error) {
+      log(`[io-list] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`导出 IO 表失败: ${formatError(error)}`);
+    }
+  };
+
+  const runAuditCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    const records = readAudit(root);
+    const verification = verifyAudit(root);
+    reportPanel.show(reportAudit(records, verification));
+    if (verification.ok) {
+      vscode.window.showInformationMessage(`审计链校验通过：${verification.count} 条记录`);
+    } else {
+      vscode.window.showErrorMessage(`审计链校验失败：${verification.errors[0]?.message ?? '记录不连续'}`);
+    }
+  };
+
+  const runSettleCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root || !requireConnected()) {
+      return;
+    }
+    const pending = readUnsettled(root).filter((entry) => !entry.settled);
+    if (pending.length === 0) {
+      vscode.window.showInformationMessage('没有未确认的写入');
+      return;
+    }
+    try {
+      output.show(true);
+      const results = await settleUnsettled(getBridge(), root, log);
+      const lines = results.map(
+        (item) =>
+          `${item.requestId}: ${item.outcome === 'applied' ? '已应用' : item.outcome === 'not-applied' ? '未应用' : '仍未知'} — ${item.detail}`
+      );
+      reportPanel.show({
+        title: '核对未确认写入',
+        subtitle: '按内容哈希回读 TIA 中的目标块，核对状态未知的写入（不会自动重试写入）',
+        blocks: results.map((item) => ({
+          kind: 'paragraph' as const,
+          tone: item.outcome === 'unknown' ? ('warning' as const) : ('info' as const),
+          text: `${item.requestId}: ${item.outcome} — ${item.detail}`,
+        })),
+      });
+      if (results.some((item) => item.outcome === 'unknown')) {
+        vscode.window.showWarningMessage(`核对完成：${results.filter((item) => item.outcome === 'unknown').length} 项仍未知，请人工核对 TIA 工程`);
+      } else {
+        vscode.window.showInformationMessage(`核对完成：\n${lines.join('\n')}`);
+      }
+    } catch (error) {
+      log(`[settle] 失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`核对未确认写入失败: ${formatError(error)}`);
+    }
+  };
+
+  const runExtractLibraryCommand = async (): Promise<void> => {
+    const root = requireWorkspace();
+    if (!root) {
+      return;
+    }
+    try {
+      const index = buildWorkspaceIndex(root);
+      const candidates = analyzeLibraryCandidates(index);
+      if (candidates.length === 0) {
+        vscode.window.showInformationMessage('工作区 blocks/ 下没有可提取的 FB/FC 块');
+        return;
+      }
+      const items = candidates.map((candidate) => ({
+        label: candidate.block.name,
+        description: `${candidate.block.id} · 全局耦合 ${candidate.coupling}${candidate.pure ? ' · 可提取' : ' · 有耦合提示'}`,
+        detail: candidate.reasons.length > 0 ? candidate.reasons.join('；') : '闭包内无全局符号访问，仅通过接口通信',
+        picked: candidate.pure,
+        id: candidate.block.id,
+      }));
+      const picks = await vscode.window.showQuickPick(items, {
+        canPickMany: true,
+        placeHolder: '选择要打包为组件库的块（自动包含可解析调用的闭包）',
+      });
+      if (!picks || picks.length === 0) {
+        return;
+      }
+      const packageName = await vscode.window.showInputBox({
+        prompt: '组件库包名称',
+        value: `component-library-${new Date().toISOString().slice(0, 10)}`,
+        validateInput: (value) => (value.trim().length === 0 ? '请输入名称' : undefined),
+      });
+      if (!packageName) {
+        return;
+      }
+      const { plan, files, manifest } = buildLibraryPackage(index, picks.map((pick) => pick.id), packageName.trim());
+      const warnings = candidates
+        .filter((candidate) => picks.some((pick) => pick.id === candidate.block.id) && !candidate.pure)
+        .flatMap((candidate) => candidate.reasons.map((reason) => `${candidate.block.name}: ${reason}`));
+      const detail = [
+        `packageHash: ${plan.packageHash}`,
+        `打包 ${files.length} 个块（含调用闭包）：`,
+        ...files.slice(0, 15).map((file) => `  • ${file.blockName} [${file.kind}] ${file.rel}`),
+        files.length > 15 ? `  … 其余 ${files.length - 15} 个块` : '',
+        ...warnings.map((warning) => `⚠ ${warning}`),
+        '仅复制原始导出文件字节并写入清单，不执行包内任何内容；包写入 .tia-automation/library/ 并记入审计日志。',
+      ].filter((line) => line.length > 0);
+      const approved = await vscode.window.showWarningMessage(
+        '批准生成组件库包？',
+        { modal: true, detail: detail.join('\n') },
+        '批准并写入组件库包'
+      );
+      if (approved !== '批准并写入组件库包') {
+        appendAudit(root, {
+          tool: 'extract-library',
+          action: 'approval',
+          decision: 'denied',
+          planHash: plan.packageHash,
+          outcome: 'rejected',
+          details: { package: packageName },
+        });
+        return;
+      }
+      appendAudit(root, {
+        tool: 'extract-library',
+        action: 'approval',
+        decision: 'approved',
+        planHash: plan.packageHash,
+        details: { package: packageName, blocks: files.map((file) => file.rel) },
+      });
+      const entries = [
+        { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8') },
+        ...files.flatMap((file) => file.files.map((item) => ({ name: item.name, data: item.data }))),
+      ];
+      const zip = buildZip(entries);
+      const dir = path.join(root, '.tia-automation', 'library');
+      fs.mkdirSync(dir, { recursive: true });
+      const safeName = packageName.trim().replace(/[<>:"/\\|?*]/g, '_');
+      const outFile = path.join(dir, `${safeName}.tia-library.zip`);
+      fs.writeFileSync(outFile, zip);
+      appendAudit(root, {
+        tool: 'extract-library',
+        action: 'end',
+        planHash: plan.packageHash,
+        outcome: 'succeeded',
+        details: { output: path.relative(root, outFile), bytes: zip.length },
+      });
+      log(`[library] 已写入 ${path.relative(root, outFile)}（${files.length} 个块，${zip.length} 字节）`);
+      vscode.window.showInformationMessage(`组件库包已生成：${path.relative(root, outFile)}（${files.length} 个块）`);
+    } catch (error) {
+      log(`[library] 提取组件库失败: ${formatError(error)}`);
+      vscode.window.showErrorMessage(`提取组件库失败: ${formatError(error)}`);
+    }
+  };
+
   context.subscriptions.push(
     statusBar,
     output,
     diagnostics,
     blockDiagnostics,
+    analysisDiagnostics,
     treeView,
     previewPanel,
+    networkPanel,
+    reportPanel,
+    vscode.commands.registerCommand('tia-automation.preflight', () => runPreflightCommand()),
+    vscode.commands.registerCommand('tia-automation.previewPush', () => runPreflightCommand('推送预览（不写入）')),
+    vscode.commands.registerCommand('tia-automation.offlineAnalysis', runOfflineAnalysisCommand),
+    vscode.commands.registerCommand('tia-automation.showStateMachines', runStateMachinesCommand),
+    vscode.commands.registerCommand('tia-automation.dbLayout', runDbLayoutCommand),
+    vscode.commands.registerCommand('tia-automation.ladExpression', runLadExpressionCommand),
+    vscode.commands.registerCommand('tia-automation.compareBlocks', runCompareBlocksCommand),
+    vscode.commands.registerCommand('tia-automation.exportIoList', runExportIoListCommand),
+    vscode.commands.registerCommand('tia-automation.auditLog', runAuditCommand),
+    vscode.commands.registerCommand('tia-automation.settleUnsettled', runSettleCommand),
+    vscode.commands.registerCommand('tia-automation.validateWorkspace', () => runPreflightCommand('工作区离线检查')),
+    vscode.commands.registerCommand('tia-automation.extractLibrary', runExtractLibraryCommand),
     vscode.commands.registerCommand('tia-automation.statusBarClick', statusBarClick),
     vscode.commands.registerCommand('tia-automation.connect', connect),
     vscode.commands.registerCommand('tia-automation.disconnect', disconnect),
@@ -775,6 +2239,34 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('tia-automation.browseBlock', browseBlock),
     vscode.commands.registerCommand('tia-automation.browseBlockFile', browseBlockFile),
     vscode.commands.registerCommand('tia-automation.validateBlock', validateActiveBlock),
+    vscode.commands.registerCommand('tia-automation.openNetworkView', openNetworkView),
+    vscode.commands.registerCommand('tia-automation.refreshNetworkFromTia', async () => {
+      const root = requireWorkspace();
+      if (root) {
+        await enqueueNetworkTask(async () => {
+          await refreshNetworkFromTia(root);
+        });
+      }
+    }),
+    vscode.commands.registerCommand('tia-automation.applyNetworkConfig', async () => {
+      const root = requireWorkspace();
+      if (root) {
+        await enqueueNetworkSync(root, true);
+      }
+    }),
+    vscode.commands.registerCommand('tia-automation.configureFileIcons', async () => {
+      await configureMaterialFileIcons();
+      vscode.window.showInformationMessage('已配置 Material Icon Theme 的 TIA 块文件图标关联');
+    }),
+    vscode.commands.registerCommand('tia-automation.allowOpennessAccess', async () => {
+      const exePath = path.join(context.extensionPath, 'bin', 'TiaAutomation.Bridge.exe');
+      const result = ensureOpennessWhitelistElevated(exePath);
+      if (result.ok) {
+        vscode.window.showInformationMessage(`已将桥接程序加入 TIA Openness 白名单：${result.message || exePath}`);
+      } else {
+        vscode.window.showErrorMessage(`写入 TIA Openness 白名单失败：${result.message}`);
+      }
+    }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (document.uri.scheme !== 'file') {
         return;
@@ -783,8 +2275,32 @@ export function activate(context: vscode.ExtensionContext): void {
       if (isBlockXmlPath(fsPath)) {
         applyValidationDiagnostics(document.uri, validateBlockXml(document.getText()));
       }
+      if (isInBlocksFolder(fsPath) && /\.(xml|scl|db|s7dcl)$/i.test(fsPath)) {
+        refreshWorkspaceDiagnostics();
+      }
       if (localPreviewPath === fsPath && previewPanel.currentTarget?.kind === 'local') {
         void previewPanel.reload();
+      }
+      const root = workspaceRoot();
+      if (root && path.resolve(fsPath) === path.resolve(networkConfigPath(root))) {
+        const parsed = parseConfigText(document.getText());
+        if (parsed.config) {
+          if (networkPanel.isOpen) {
+            networkPanel.update(parsed.config, {
+              notice:
+                state === 'connected'
+                  ? '已从 network.json 重新加载，正在实时同步到博途…'
+                  : '已从 network.json 重新加载（未连接博途，暂未同步）',
+              warning: undefined,
+              busy: undefined,
+            });
+          }
+          if (state === 'connected') {
+            void enqueueNetworkSync(root, false);
+          }
+        } else if (networkPanel.isOpen) {
+          networkPanel.setState({ warning: parsed.error ?? 'network.json 解析失败' });
+        }
       }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
@@ -801,10 +2317,17 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   updateStatusBar();
+  refreshWorkspaceDiagnostics();
+  if (vscode.workspace.getConfiguration('tiaAutomation').get<boolean>('autoConfigureFileIcons', true)) {
+    void configureMaterialFileIcons().catch((error) => log(`[icons] 配置失败: ${formatError(error)}`));
+  }
 
   deactivateHook = async () => {
     await disconnect();
     previewPanel.dispose();
+    networkPanel.dispose();
+    reportPanel.dispose();
+    analysisDiagnostics.dispose();
     bridge?.stop();
   };
 }

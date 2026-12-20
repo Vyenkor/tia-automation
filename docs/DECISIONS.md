@@ -330,3 +330,165 @@ LAD/FBD、GRAPH、SCL/STL、DB/UDT 接口表与标签表；v2.0.0 起为闭源�
   6. 断开连接后远程预览保留并提示可能过期；不支持图形化的类型回退只读原文或提示暂不支持。
 - 实现完成后同步更新 `README.md`、`CHANGELOG.md`、`docs/DECISIONS.md`，并继续维护
   `GLOSSARY.md`；版本号暂不 bump（保持 `0.0.1`）。
+
+---
+
+# 梯形图查看器优化（2026-12-19 借鉴 automation-engineering-workbench）
+
+参考 `asckye/automation-engineering-workbench` 的 `PlcLadderDrawing` / `LadLayoutEngine` /
+`PlcProgramRenderer` 渲染思路，只借鉴方法与规则，全部 TypeScript 原创实现：
+
+- **解析 → 逻辑图**：解析器补充识别标准边沿触点与 `Openbranch`；布局前把 `O` / `Or` / `Wire` /
+  `BranchWire` / 仅含 `in*`/`out*` 引脚的 `Connector` 等纯布线元件两端接线合并，使其不显示为
+  方框，而是真正的并联分支与汇合点。
+- **分层网格布局**：以电源轨为起点建图；列号取从起点出发的最长前驱路径（分支汇合点对齐到最晚
+  输入右侧一列）；行号用主干优先 DFS（每个分叉第一个后继继承当前行，其余分支逐行下移，汇合点
+  保持首次到达的行）。同一格出现多个元件时后者另起一行。
+- **几何与布线**：按文字宽度/换行和引脚行高测量元件尺寸；同一行共用基线；列间空隙按各网络的
+  竖直分支线做车道分配，空隙不足时整体右移后续列；导线由水平段 + 竖直总线组成，T 形汇合画
+  节点；末端线圈与功能块能流输出（`ENO`/`Q`/`QU`/`QD`）连到右母线；未连接引脚标 `×`，未解析
+  操作数标 `?`，单端 `OpenCon`/`Openbranch` 能流引脚画悬空短线与圆点。
+- **展示与交互（VS Code Webview）**：输出保持 SVG 图元并带 `data-uid` / `data-operand` /
+  `data-nets` / `data-net` / `data-call` 标识；工具栏提供缩放、适应宽度、重置、折叠/展开全部、
+  跨程序段查找；程序段可单独折叠；点击元件高亮同名引用与相连连线，双击调用框请求扩展打开被
+  调用块；使用 `acquireVsCodeApi().setState` 在保存自动刷新后保留缩放、适应宽度与折叠状态。
+- **不做**：不引入 WPF/桌面端、不做在线监控能流、不做图形编辑，也不复制参考仓库代码。
+
+---
+
+# 块语言分类与工作区文件命名（2026-12-19 拷问确认）
+
+博途导出的块只有 SCL 走源码生成得到 `.scl`，其余都是 `.xml`；为了在磁盘上区分梯形图与数据块等类型：
+
+- **划分维度**：按**块语言**（LAD / DB / FBD / STL / GRAPH / SCL）划分；块种类（OB/FB/FC/DB）继续仅在资源树/元数据展示，不进入文件名。
+- **文件后缀**：非 SCL 统一使用双后缀并保留 `.xml` 结尾：LAD → `<块名>.lad.xml`、DB → `<块名>.db.xml`、FBD → `.fbd.xml`、STL → `.stl.xml`、GRAPH → `.graph.xml`；SCL 生成源码失败回退导出 XML 时用 `<块名>.scl.xml`；未知/空语言维持 `<块名>.xml`。
+- **清单**：`manifest.json` 的条目保留 `kind` 表示导出格式（`scl | xml`），新增 `language` 记录块语言（旧清单缺省时通过 XML 内容或远程元数据补全）；桥接对 `GlobalDB`/`InstanceDB` 等数据块类型统一返回语言 `DB`。
+- **旧文件迁移**：在拉取、推送（扫描候选前）、单块导出时自动把 `blocks/` 下旧的 `<块名>.xml` 按 XML 内容识别语言后重命名为相应双后缀并更新清单；目标文件已存在时内容哈希相同则删除旧重复文件并更新清单，内容不同则保留旧文件、不改名并报告冲突；纯浏览/打开不修改工作区文件。
+- **兼容**：手工放入 `blocks/` 的 `.xml` 与双后缀 `.xml` 均可被扫描、校验、推送，块名通过剥离已知语言后缀解析；浏览/校验/推送始终以 XML 内容（`ProgrammingLanguage` / `SW.Blocks.*`）为准，后缀不一致不阻断。
+- **不做**：不把 `.xml` 改成会与现有 `.db`（S7DB 语言）冲突的单后缀，也不做目录分层分组。
+
+---
+
+# 块源格式对齐 tia-viewer / tia-import（2026-12-19 拷问确认，取代上节双后缀方案）
+
+博途读取出的块只有 SCL 走源码生成，其余均为 XML；为与 `MariuszCzyrnek.tia-viewer` 及其配套
+`tia-import` 的源格式体系一致，改用 Openness 原生源格式而非本地 XML 双向转换：
+
+- **落盘格式**：SCL → `.scl`（`GenerateSource`）；LAD/FBD/STL → `.s7dcl` + `.s7res`（V20+
+  `PlcBlock.ExportAsDocuments` 原生导出 SD 文档）；GlobalDB → `.db`（`GenerateSource` 的
+  `DATA_BLOCK` 源文本）；InstanceDB / GRAPH / 其他及导出失败回退 → SimaticML `.xml`。
+- **上传方式**：`.s7dcl`+`.s7res` 通过 `PlcBlockComposition.ImportFromDocuments`（`Override`）
+  原生导回；`.db`/`.scl` 走外部源 `GenerateBlocksFromSource`；`.xml` 走 `Blocks.Import`。
+  不做本地 XML↔SD 双向转换器，避免重写西门子格式语义。
+- **清单**：`kind` 扩展为 `scl | db | sd | xml`，`language` 记录块语言；SD 块的 `hash` 同时
+  覆盖 `.s7dcl` 与 `.s7res`（主文件 + `\0` + 资源文件），推送与状态检测以此判断本地修改。
+- **旧文件迁移**：拉取/推送/单块导出时把上一版创建的双后缀 XML（`.lad.xml`/`.db.xml` 等）
+  重命名为 `.xml`（同内容去重、不同内容报冲突）；块格式升级（例如旧 `.xml` → `.s7dcl`）时，
+  若旧格式文件未修改则自动删除并写入新格式，本地已修改则保护旧文件并报告冲突。
+- **本地预览**：新增 `.s7dcl`+`.s7res` 解析（LAD 网络转成与 SimaticML 相同的 `LadNetwork`
+  模型后复用原布局/SVG 渲染；比较块、定时器/计数器、Move/Add、调用、MLC 多语言资源；SCL/
+  FBD/STL 网络回退显示源码）与 `.db` 源文本解析（`DATA_BLOCK ... VAR ... END_VAR` → 接口表）；
+  `.xml` 原有解析/校验/渲染保留兼容。
+- **桥接元数据**：`listBlocks`/`exportBlocks` 增加 `blockType`（`GlobalDB`/`InstanceDB`/`FC`/
+  `FB`/`OB` 等），供插件预测文件名（GlobalDB→`.db`，InstanceDB→`.xml`）与展示图标。
+- **图标**：资源树块节点按语言使用不同 ThemeIcon（LAD/FBD/STL/SCL/DB/GRAPH）；检测到
+  Material Icon Theme 时在用户设置 `material-icon-theme.files.associations` 中补充缺失的
+  `.s7dcl`→flow、`.s7res`→json、`.scl`→console、`.db`/`.udt`→database 关联（可用
+  `tiaAutomation.autoConfigureFileIcons=false` 关闭，或命令「配置块文件图标」手动执行）。
+
+---
+
+# 设备和网络模块（2026-12-19 拷问确认）
+
+在 TIA 资源管理器中新增「设备和网络」模块，支持网络视图、拓扑视图与组态回写：
+
+- **项目树结构**：视图根节点改为项目根，其下包含「设备和网络」（展开为网络视图、拓扑视图、
+  网络组态 `network/network.json`）与「PLC 程序块」（原有 PLC → 组 → 块树）。
+- **组态载体与双向同步**：从博途读取后生成工作区 `network/network.json`，包含
+  `schemaVersion`、`subnets`、`ioSystems`、`devices`、`portLinks` 与基线摘要 `tiaDigest`；
+  Webview 中的编辑动作（节点字段/子网/IO 系统/端口连接）由扩展直接写入 JSON 并刷新视图；
+  在 VS Code 中编辑并保存 JSON 后 Webview 重新加载，形成双向同步。
+- **视图渲染**：网络视图按子网分组展示节点卡片、控制器/IO 系统/连接器与子网管理表单；
+  拓扑视图以 SVG 渲染设备端口与链路，端口按对端设备位置选择左右侧，点击空闲端口两两连接、
+  点击链路断开。
+- **可写范围**：仅调整现有设备的网络组态——子网创建/改名/删除、节点加入/移出子网、节点
+  IP/子网掩码/网关/PROFINET 设备名、IO 系统创建/删除、IO 设备连接/断开、端口拓扑连接/断开；
+  不创建设备、不增删模块、不改订货号。
+- **应用安全**：每次应用前重新从博途读取当前组态并计算摘要，与 JSON 中 `tiaDigest` 不一致时
+  拒绝覆盖并提示先重新读取；差异以按安全顺序排列的操作清单展示并需用户模态确认；桥接逐项
+  执行并回读校验（含 `PresentName`/属性/子网/IO 系统/端口连接状态），成功则 `Project.Save()`；
+  任一操作失败逐项返回错误并保留工作区组态，部分成功时仍更新基线摘要以便重试。
+- **桥接协议**：新增 `getNetworkConfig`（读取设备/接口/节点/子网/IO 系统/端口连接）与
+  `applyNetworkPlan`（执行操作清单并返回逐项结果、保存状态与最新快照）；节点地址属性因
+  Openness 动态属性名差异通过 `GetAttributeInfos()` 按字段启发式匹配并在写入后回读验证。
+- **已知限制**：未创建设备/模块；不支持更改现有 IO 系统的控制器归属；FBD 网络在本地预览中
+  仍以源码显示；真实博途上的写入需连接 TIA Portal V21 验收。
+
+---
+
+# 设备和网络模块优化（2026-12-20 拷问确认）
+
+针对网络视图不准确、拓扑视图交互/布局不符合预期、缺少 IO 传输区的问题：
+
+- **网络视图节点过滤**：仅显示以太网/PROFINET 节点（`nodeType = Ethernet`），MPI/DP 等非以太网
+  接口节点（如 `HMI_2.MPI/DP_CP_1`）不在网络视图生成卡片。
+- **设备显示名称**：桥接为每台设备返回 `displayName`——包含 PLC 软件的设备取 PLC 名称
+  （如 `PLC_1`、`PLC_2`），其余取设备名（如 `HMI_1`、`HMI_2`）；网络视图与拓扑视图标题使用
+  `displayName`，定位与回写操作仍使用 Openness `Device.Name`。同时修正网关属性启发式规则，
+  不再把布尔属性 `UseRouter` 误读为网关（无 `RouterAddress` 时显示为空）。
+- **拓扑布局**：按物理端口连接关系 BFS 分层，IO 控制器（无则首台设备）为根置顶，同层按博途
+  设备顺序从左到右，未连接设备（孤立设备）按博途顺序排在最后一行；层级在「从博途读取」时
+  计算并写入 `network.json` 的 `layout.levels`，编辑连线/断开不重新计算布局、不移动设备与端口；
+  应用成功或重新读取后按博途返回结果重算。
+- **拓扑端口与交互**：所有端口固定在设备框底边水平排列，位置仅由静态布局与端口序号决定；
+  连接线为直线（`M … L …`，绘制在设备框上方以便直达端口圆点）；单击空闲端口选中，再单击
+  下一个空闲端口即连接（无弹窗），单击已占用端口仅提示；双击连接线直接删除链路（无确认框，
+  只写入工作区 `network.json`，写回博途仍走「预览变更并应用」确认流程）。
+- **IO 传输区**：桥接 `getNetworkConfig` 返回各接口 `transferAreas`（名称、类型、方向、
+  `localToPartnerLength`、`partnerToLocalLength`、位置号、本地/伙伴地址列表含 IO 类型/起始地址/
+  长度）；网络视图最下方新增「IO 传输区」区块，按设备/接口分组展示全部字段，可编辑方向
+  （`LocalToPartner` 本地→伙伴 / `PartnerToLocal` 伙伴→本地 / `Bidirectional` 双向，切换方向时
+  以原最大长度自动调整两向长度）与本地/伙伴起始地址（非负整数），长度与类型只读；改动走
+  `network.json` 编辑与现有差异/确认/回读应用流程，新增 `setTransferArea` 桥接操作。
+- **基线摘要**：`tiaDigest` 纳入 `displayName` 与 `transferAreas`，升级后旧的 `network.json`
+  需重新「从博途读取」。
+- **已知限制**：未在配置了 IO 传输区的真实博途项目上验证 `setTransferArea` 写入（当前验收项目
+  `TransferAreas` 均为 0）；传输区编辑目前针对每个地址列表的第一项（通常仅一项）。
+
+---
+
+# 设备和网络模块修正（2026-12-20 用户验收反馈）
+
+- **IO 系统唯一归属**：一个 IO 控制器接口只能属于一个 IO 系统（Openness
+  `IoController.CreateIoSystem` 在已有 IO 系统时拒绝）。网络视图「新增 IO 系统」表单只列出未分配
+  IO 系统的控制器接口；`addIoSystem` 编辑动作对已有 IO 系统的控制器返回明确错误；删除 IO 系统时若
+  仍有其他系统归属该控制器则恢复引用；差异计算检测同一控制器接口属于多个 IO 系统并报错阻止应用，
+  避免生成必失败的 `createIoSystem` 操作。
+- **应用失败可见**：`预览变更并应用` 部分失败时，提示信息附带失败操作描述与桥接错误原因。
+- **拓扑连线避让**：撤回"直线连线"决定，改为正交折线并使用 A* 在网格上自动绕开设备卡片（路线与
+  卡片保持 8px 间距，端口仍固定在底边、位置不随连线变化），确保连线不穿过或覆盖设备卡片。
+
+---
+
+# 设备和网络模块实时同步与组态增强（2026-12-20 用户需求）
+
+- **实时同步**：取消「预览变更并应用」的确认步骤；Webview 每次编辑与保存 `network.json` 后都自动
+  读取博途快照、校验基线摘要、计算差异、通过 `applyNetworkPlan` 逐项写入并保存项目；编辑与同步
+  进入同一条串行队列，避免连续操作竞态；基线不一致仍拒绝同步并提示「从博途读取」；失败项保留
+  工作区期望态并更新摘要，下次编辑自动重试；工具栏按钮改为「立即同步到博途」用于手动重试。
+- **子网类型**：新增子网的表单改为类型下拉，按 TIA 子网 TypeIdentifier 提供
+  `System:Subnet.Ethernet` / `.Profibus` / `.Mpi` / `.Ptp` / `.Asi`；配置模型与摘要记录
+  `typeIdentifier`，桥接 `createSubnet` 使用所选类型创建并回读校验。
+- **自定义模态对话框**：VS Code Webview 不支持 `window.prompt/confirm/alert`，导致重命名子网、
+  删除子网、IO 系统「×」删除与输入校验无响应；改为面板内 HTML 模态对话框（输入/确认/提示）。
+- **操作模式与上层 IO**：设备卡片新增「操作模式 / IO 角色」（None / IoController / IoDevice），
+  桥接通过 `NetworkInterface.InterfaceOperatingMode` 写入并回读；IO 设备卡片直接显示「上层 IO
+  控制器」下拉（所属 IO 系统，列出系统名与控制器名称），通过现有 `connectIoDevice` /
+  `disconnectIoDevice` 写入；切换模式时按安全顺序生成断开连接器、删除/清理关联 IO 系统、
+  设置操作模式操作。
+- **IO 传输区**：可编辑名称、类型（`TransferAreaType`）、方向（标签为博途命名：IO设备传输 /
+  IO控制器传输 / 双向传输）、`LocalToPartnerLength` / `PartnerToLocalLength` 以及本地/伙伴
+  起始地址；桥接 `setTransferArea` 增加 name/type 设置并逐项回读；传输区重命名通过
+  `originalName` 维持与博途当前项的差异匹配。
+- **已知限制**：操作模式切换（如 S7-1500 设为 IO 设备）与 IO 传输区新字段的真实写入尚未在带
+  IO 设备/传输区的博途项目上实测，失败时会在面板显示桥接错误原因。

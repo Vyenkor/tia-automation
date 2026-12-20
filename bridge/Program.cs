@@ -167,6 +167,16 @@ namespace TiaAutomation.Bridge
                     return session.Push(GetList(parameters, "files"), GetBool(parameters, "save", true));
                 case "compile":
                     return session.Compile();
+                case "getNetworkConfig":
+                    return session.GetNetworkConfig();
+                case "applyNetworkPlan":
+                    return session.ApplyNetworkPlan(GetList(parameters, "operations"));
+                case "listProjectObjects":
+                    return session.ListProjectObjects();
+                case "getProjectObjectDetail":
+                    return session.GetProjectObjectDetail(parameters);
+                case "getIoAddresses":
+                    return session.GetIoAddresses();
                 default:
                     throw new BridgeException("unknown_method", "未知方法: " + method);
             }

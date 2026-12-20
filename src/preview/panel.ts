@@ -13,6 +13,7 @@ export class BlockPreviewPanel {
   private target: PreviewTarget | undefined;
   private notice: string | undefined;
   private buildToken = 0;
+  onOpenBlock: ((name: string) => void | Promise<void>) | undefined;
 
   show(target: PreviewTarget, document: PreviewDocument, notice?: string): void {
     this.target = target;
@@ -35,6 +36,8 @@ export class BlockPreviewPanel {
       panel.webview.onDidReceiveMessage((message: unknown) => {
         if (isRefreshMessage(message)) {
           void this.refresh();
+        } else if (isOpenBlockMessage(message)) {
+          void this.onOpenBlock?.(message.name);
         }
       });
     } else {
@@ -118,5 +121,14 @@ function isRefreshMessage(message: unknown): message is { type: 'refresh' } {
     typeof message === 'object' &&
     message !== null &&
     (message as { type?: unknown }).type === 'refresh'
+  );
+}
+
+function isOpenBlockMessage(message: unknown): message is { type: 'openBlock'; name: string } {
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    (message as { type?: unknown }).type === 'openBlock' &&
+    typeof (message as { name?: unknown }).name === 'string'
   );
 }

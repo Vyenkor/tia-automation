@@ -12,12 +12,31 @@ import {
   ParsedBlock,
   UnsupportedBlock,
 } from './model';
-import { XmlNode, child, children, parseXml, textOf } from './xml';
+import { XmlNode, child, children, descendants, parseXml, textOf } from './xml';
+
+const RECOGNIZED_CONTACTS = new Set(['Contact', 'PContact', 'NContact', 'Contact_P', 'Contact_N']);
 
 const LAD_FLOW_PIN = /^(in\d*|out\d*|pre|en|eno|EN|ENO|IN|Q|QN)$/;
 
 export function isFlowPinName(pin: string): boolean {
   return LAD_FLOW_PIN.test(pin);
+}
+
+/** Reads a block's programming language from SimaticML content, with DB type fallback. */
+export function detectBlockLanguage(xml: string): string | undefined {
+  try {
+    const parsed = parseBlockXml(xml);
+    const language = parsed.meta.language.trim().toUpperCase();
+    if (language) {
+      return language;
+    }
+    if (/DB$/.test(parsed.meta.blockType)) {
+      return 'DB';
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function parseBlockXml(xml: string): ParsedBlock {
@@ -253,14 +272,6 @@ function parseNetwork(unit: XmlNode, index: number): LadNetwork {
           message: `${part.rawName} (UId=${part.uid}) 缺少操作数（operand 未连接到 Access）`,
         });
       }
-      if (part.kind === 'contact' && part.rawName !== 'Contact') {
-        diagnostics.push({
-          severity: 'warning',
-          line: part.line,
-          column: part.column,
-          message: `未识别的触点类型 ${part.rawName}，按普通触点显示`,
-        });
-      }
     }
   }
 
@@ -288,15 +299,17 @@ function parsePart(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
       negated = true;
     } else if (item.name === 'TemplateValue') {
       templateValues[item.attributes['Name'] ?? ''] = textOf(item);
-    } else if (item.name === 'Instance') {
-      instance = instanceName(item);
-    } else if (item.name === 'CallInfo') {
-      // not expected on Part
     }
   }
+  const instanceNode = node.children.find((item) => item.name === 'Instance') ?? descendants(node, 'Instance')[0];
+  if (instanceNode) {
+    instance = instanceName(instanceNode);
+  }
+  const commentNode = child(node, 'Comment');
+  const comment = commentNode ? collectText(commentNode).replace(/\s+/g, ' ').trim() : undefined;
 
   let kind: LadPart['kind'] = 'box';
-  if (rawName === 'Contact') {
+  if (RECOGNIZED_CONTACTS.has(rawName)) {
     kind = 'contact';
   } else if (rawName.endsWith('Coil')) {
     kind = 'coil';
@@ -317,10 +330,20 @@ function parsePart(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
     name: rawName,
     negated,
     instance,
+    callInfo: undefined,
     templateValues,
+    comment: comment || undefined,
     line: node.line,
     column: node.column,
   };
+}
+
+function collectText(node: XmlNode): string {
+  let text = node.text;
+  for (const item of node.children) {
+    text += ' ' + collectText(item);
+  }
+  return text;
 }
 
 function parseCall(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
@@ -334,7 +357,7 @@ function parseCall(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
       section: param.attributes['Section'] ?? '',
       type: param.attributes['Type'],
     }));
-    const instanceNode = child(callInfoNode, 'Instance');
+    const instanceNode = child(callInfoNode, 'Instance') ?? descendants(callInfoNode, 'Instance')[0];
     callInfo = {
       name: callInfoNode.attributes['Name'] ?? '',
       blockType: callInfoNode.attributes['BlockType'] ?? '',
@@ -345,6 +368,8 @@ function parseCall(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
       diagnostics.push(errorAt(node, 'CallInfo 缺少 Name'));
     }
   }
+  const callCommentNode = child(node, 'Comment');
+  const callComment = callCommentNode ? collectText(callCommentNode).replace(/\s+/g, ' ').trim() : undefined;
 
   return {
     uid: node.attributes['UId'] ?? '',
@@ -355,6 +380,7 @@ function parseCall(node: XmlNode, diagnostics: Diagnostic[]): LadPart {
     instance: callInfo.instance,
     callInfo,
     templateValues: {},
+    comment: callComment || undefined,
     line: node.line,
     column: node.column,
   };
@@ -452,6 +478,7 @@ function parseWire(node: XmlNode, diagnostics: Diagnostic[]): LadWire {
         wire.powerrail = true;
         break;
       case 'OpenCon':
+      case 'Openbranch':
         wire.openConUids.push(endpoint.attributes['UId'] ?? '');
         break;
       case 'IdentCon':
